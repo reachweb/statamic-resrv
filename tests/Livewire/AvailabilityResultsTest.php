@@ -183,7 +183,7 @@ class AvailabilityResultsTest extends TestCase
         );
 
         $this->assertStringContainsString('200.00', $html);
-        $this->assertSame(2, session('resrv-search')->quantity);
+        $this->assertSame(2, session('resrv-search')['quantity']);
     }
 
     public function test_returns_no_availability_if_zero()

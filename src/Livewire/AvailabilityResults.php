@@ -6,10 +6,10 @@ use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
-use Livewire\Attributes\Session;
 use Livewire\Component;
 use Reach\StatamicResrv\Enums\RateSorting;
 use Reach\StatamicResrv\Exceptions\AvailabilityException;
+use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledExtras;
 use Reach\StatamicResrv\Livewire\Forms\EnabledOptions;
@@ -36,7 +36,7 @@ class AvailabilityResults extends Component
     #[Locked]
     public Collection $availability;
 
-    #[Session('resrv-search')]
+    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     #[Locked]
@@ -57,10 +57,10 @@ class AvailabilityResults extends Component
     #[Locked]
     public $showOptions = false;
 
-    #[Session('resrv-extras')]
+    #[SessionForm('resrv-extras')]
     public EnabledExtras $enabledExtras;
 
-    #[Session('resrv-options')]
+    #[SessionForm('resrv-options')]
     public EnabledOptions $enabledOptions;
 
     /**
@@ -86,13 +86,13 @@ class AvailabilityResults extends Component
         $this->runHooks('init');
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function entry(): ?Entry
     {
         return $this->getEntry($this->entryId);
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function entryRates(): array
     {
         return $this->computeEntryRates($this->entryId);

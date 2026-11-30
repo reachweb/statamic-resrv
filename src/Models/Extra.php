@@ -300,15 +300,14 @@ class Extra extends Model
                 $customer = $reservation['customer'];
             } else {
                 // This part handles the case when the extra is loaded before checkout
-                if (session()->has('resrv-search') &&
-                    isset(session('resrv-search')->customer) &&
-                    array_key_exists($this->custom, session('resrv-search')->customer)
-                ) {
-                    return session('resrv-search')->customer[$this->custom];
-                } else {
-                    // Fail gracefully if not found
-                    return 1;
+                $customer = data_get(session('resrv-search'), 'customer');
+
+                if (is_array($customer) && array_key_exists($this->custom, $customer)) {
+                    return $customer[$this->custom];
                 }
+
+                // Fail gracefully if not found
+                return 1;
             }
         } else {
             // Use customerData accessor instead of customer property

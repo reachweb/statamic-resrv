@@ -422,7 +422,7 @@ class AvailabilitySearchTest extends TestCase
             ->assertSet('data.quantity', 1)
             ->assertSet('data.customer', ['adults' => 2]);
 
-        $this->assertSame(['adults' => 2], session('resrv-search')->customer);
+        $this->assertSame(['adults' => 2], session('resrv-search')['customer']);
     }
 
     public function test_can_return_rates_from_rate_model()

@@ -2,13 +2,13 @@
 
 namespace Reach\StatamicResrv\Livewire;
 
-use Livewire\Attributes\Session;
 use Livewire\Component;
+use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 
 class AvailabilityControl extends Component
 {
-    #[Session('resrv-search')]
+    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     public function save(): void

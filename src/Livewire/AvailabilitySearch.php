@@ -7,8 +7,8 @@ use Carbon\Exceptions\InvalidFormatException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
-use Livewire\Attributes\Session;
 use Livewire\Component;
+use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 
 class AvailabilitySearch extends Component
@@ -17,7 +17,7 @@ class AvailabilitySearch extends Component
 
     public string $view = 'availability-search';
 
-    #[Session('resrv-search')]
+    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     #[Locked]
@@ -81,13 +81,13 @@ class AvailabilitySearch extends Component
         $this->reconcileRateForContext();
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function entryRates(): array
     {
         return $this->computeEntryRates($this->entry);
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function maxQuantity(): int
     {
         return config('resrv-config.maximum_quantity');

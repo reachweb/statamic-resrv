@@ -7,8 +7,8 @@ use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Reactive;
-use Livewire\Attributes\Session;
 use Livewire\Component;
+use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledOptions;
 use Reach\StatamicResrv\Livewire\Traits\HandlesOptionsQueries;
@@ -23,7 +23,7 @@ class Options extends Component
 
     public string $view = 'options';
 
-    #[Session('resrv-options')]
+    #[SessionForm('resrv-options')]
     public EnabledOptions $enabledOptions;
 
     #[Locked]
@@ -83,7 +83,7 @@ class Options extends Component
         }
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function options(): Collection
     {
         $options = $this->addonQuote()->options();
@@ -146,7 +146,12 @@ class Options extends Component
     #[On('availability-search-updated')]
     public function updateOnChange(): void
     {
-        $this->data = session('resrv-search');
+        $this->data->reset();
+
+        if (session()->has('resrv-search')) {
+            $this->data->fill(session('resrv-search'));
+        }
+
         // Clear the cache
         unset($this->options);
 

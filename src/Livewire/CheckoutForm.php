@@ -30,7 +30,7 @@ class CheckoutForm extends Component
         $this->initializeForm();
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function checkoutForm()
     {
         return $this->reservation->getCheckoutForm()->toArray();

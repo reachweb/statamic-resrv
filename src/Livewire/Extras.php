@@ -7,8 +7,8 @@ use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Reactive;
-use Livewire\Attributes\Session;
 use Livewire\Component;
+use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledExtras;
 use Reach\StatamicResrv\Livewire\Traits\HandlesExtrasQueries;
@@ -23,7 +23,7 @@ class Extras extends Component
 
     public string $view = 'extras';
 
-    #[Session('resrv-extras')]
+    #[SessionForm('resrv-extras')]
     public EnabledExtras $enabledExtras;
 
     #[Locked]
@@ -93,7 +93,7 @@ class Extras extends Component
         $this->updateExtraConditions();
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function extras(): Collection
     {
         $extras = $this->addonQuote()->extras();
@@ -113,7 +113,7 @@ class Extras extends Component
         return $extras;
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function frontendExtras(): Collection
     {
         return $this->extras->groupBy('category_id')
@@ -252,7 +252,11 @@ class Extras extends Component
     #[On('extras-coupon-changed'), On('availability-search-updated')]
     public function updateOnChange(): void
     {
-        $this->data = session('resrv-search');
+        $this->data->reset();
+
+        if (session()->has('resrv-search')) {
+            $this->data->fill(session('resrv-search'));
+        }
 
         // Clear the cache
         unset($this->extras);
