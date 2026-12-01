@@ -306,7 +306,7 @@ class Availability extends Model implements AvailabilityContract
                 ->whereIn('base_rate_id', $baseRateIds)
                 ->where('availability_type', 'shared')
                 ->where('published', true)
-                ->with('entries')
+                ->with(['entries', 'additionalBaseRates'])
                 ->get();
 
             $sharedRates->each(fn ($rate) => $ratesMap->put($rate->id, $rate));
@@ -341,6 +341,9 @@ class Availability extends Model implements AvailabilityContract
             ->groupBy('statamic_id')
             ->map(function ($items) use ($ratesMap, $sharedByBase, $selectedSharedRate, $exhaustedByRate, $prefetchedPricing) {
                 $processed = collect();
+                // The base rates this entry has free for the whole stay: a shared rate that draws
+                // from several base rates is listed only when every one of them is here.
+                $freeRateIds = $items->pluck('rate_id')->map(fn ($id) => (int) $id)->flip();
 
                 foreach ($items as $item) {
                     if ($selectedSharedRate) {
@@ -368,6 +371,9 @@ class Availability extends Model implements AvailabilityContract
                             continue;
                         }
                         if (! $sharedRate->appliesToEntry($item->statamic_id)) {
+                            continue;
+                        }
+                        if (! collect($sharedRate->additionalBaseRateIds())->every(fn (int $id) => $freeRateIds->has($id))) {
                             continue;
                         }
                         if ($populated = $this->populateAvailability($item, rateId: $sharedRate->id, rate: $sharedRate, prefetchedPricing: $prefetchedPricing)) {
@@ -486,6 +492,11 @@ class Availability extends Model implements AvailabilityContract
                 : $directResults->get($rate->id);
 
             if (! $result) {
+                continue;
+            }
+
+            // A rate that draws from several base rates needs each of them free for the stay.
+            if (! collect($rate->additionalBaseRateIds())->every(fn (int $id) => $directResults->has($id))) {
                 continue;
             }
 
@@ -800,6 +811,8 @@ class Availability extends Model implements AvailabilityContract
             ->get(['statamic_id', 'date', 'available', 'price', 'rate_id']);
 
         if ($rate && $resolvedRateId) {
+            $results = $this->limitToAdditionalBases($results, $rate);
+
             $rewriteRateId = $resolvedRateId !== $rate->id;
 
             if ($rewriteRateId || $rate->isRelative()) {
@@ -897,6 +910,11 @@ class Availability extends Model implements AvailabilityContract
 
             if ($rate?->date_end && Carbon::parse($dateStart)->gt($rate->date_end)) {
                 return [];
+            }
+
+            if ($rate) {
+                $results = $this->limitToAdditionalBases($results, $rate)
+                    ->filter(fn ($item) => $item->available >= $quantity);
             }
 
             if ($rate) {
@@ -1058,6 +1076,11 @@ class Availability extends Model implements AvailabilityContract
                 return $clone;
             });
 
+            if ($rate->additionalBaseRateIds() !== []) {
+                $rateRows = $this->limitToAdditionalBases($rateRows, $rate, $baseGrouped)
+                    ->filter(fn ($row) => $row->available >= max($quantity, 1));
+            }
+
             $rateRows = $this->applySharedIndependentOverrides(
                 $rateRows,
                 $rate,
@@ -1082,6 +1105,48 @@ class Availability extends Model implements AvailabilityContract
         }
 
         return $expanded;
+    }
+
+    /**
+     * Lowers each row's available to the fewest units any additional base rate of $rate has
+     * left on the same entry and day (0 where a base has no row), so a rate that draws from
+     * several base rates (time blocks) shows what all of them can still take. $rowsByRate holds
+     * rows already loaded, grouped by rate id; without it they are queried.
+     */
+    protected function limitToAdditionalBases(Collection $rows, Rate $rate, ?Collection $rowsByRate = null): Collection
+    {
+        $additional = $rate->additionalBaseRateIds();
+
+        if ($additional === [] || $rows->isEmpty()) {
+            return $rows;
+        }
+
+        $key = fn ($row) => $row->statamic_id.'|'.Carbon::parse($row->date)->toDateString();
+
+        if (! $rowsByRate) {
+            $dates = $rows->map(fn ($row) => Carbon::parse($row->date)->toDateString());
+
+            $rowsByRate = static::whereIn('rate_id', $additional)
+                ->whereIn('statamic_id', $rows->pluck('statamic_id')->unique()->values()->all())
+                ->where('date', '>=', $dates->min())
+                ->where('date', '<', Carbon::parse($dates->max())->addDay()->toDateString())
+                ->get(['statamic_id', 'date', 'available', 'rate_id'])
+                ->groupBy('rate_id');
+        }
+
+        $baseRows = collect($additional)->map(fn (int $id) => collect($rowsByRate->get($id, []))->keyBy($key));
+
+        return $rows->map(function ($row) use ($baseRows, $key) {
+            $available = $row->available;
+
+            foreach ($baseRows as $rowsOfBase) {
+                $available = min($available, $rowsOfBase->get($key($row))?->available ?? 0);
+            }
+
+            $row->available = $available;
+
+            return $row;
+        });
     }
 
     protected function loadRateOverrides(Rate $rate, string $statamicId, ?string $dateStart = null, ?string $dateEnd = null): Collection

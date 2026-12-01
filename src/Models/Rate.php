@@ -132,6 +132,54 @@ class Rate extends Model
         return $this->hasMany(self::class, 'base_rate_id');
     }
 
+    /**
+     * The base rates a shared rate draws from besides base_rate_id, such as the other time blocks
+     * a trip spans. A booking takes stock from base_rate_id and from each of these.
+     */
+    public function additionalBaseRates(): BelongsToMany
+    {
+        return $this->belongsToMany(self::class, 'resrv_rate_base_rates', 'rate_id', 'base_rate_id');
+    }
+
+    /**
+     * The rates whose availability rows a booking under this rate takes stock from: a shared
+     * rate's base rates (its own rows when it has no base), or this rate itself.
+     *
+     * @return list<int>
+     */
+    public function inventoryRateIds(): array
+    {
+        if (! $this->isShared()) {
+            return [(int) $this->id];
+        }
+
+        return collect([(int) ($this->base_rate_id ?? $this->id)])
+            ->merge($this->additionalBaseRateIds())
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The ids of additionalBaseRates(), or none for a rate that isn't shared.
+     *
+     * @return list<int>
+     */
+    public function additionalBaseRateIds(): array
+    {
+        if (! $this->isShared() || ! $this->exists) {
+            return [];
+        }
+
+        return $this->additionalBaseRates
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->reject(fn (int $id) => $id === (int) $this->base_rate_id)
+            ->sort()
+            ->values()
+            ->all();
+    }
+
     public function reservations(): HasMany
     {
         return $this->hasMany(Reservation::class, 'rate_id');

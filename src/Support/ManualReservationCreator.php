@@ -402,6 +402,21 @@ class ManualReservationCreator
         )->first();
         $available = $stockRow ? (int) $stockRow->available : 0;
 
+        // A shared rate that draws from several base rates (time blocks) has as many units left
+        // as its scarcest base.
+        foreach ($data['rate_id'] ? $repository->resolveAdditionalBaseRateIds((int) $data['rate_id']) : [] as $baseRateId) {
+            $baseRow = $repository->itemAvailableBetween(
+                date_start: $this->date_start,
+                date_end: $this->date_end,
+                duration: $this->duration,
+                quantity: 1,
+                statamic_id: $itemId,
+                rateId: $baseRateId,
+            )->first();
+
+            $available = min($available, $baseRow ? (int) $baseRow->available : 0);
+        }
+
         // A shared rate reads its base pool's stock, but its own max_available cap can admit
         // fewer — report the tighter figure so the count agrees with the availability status.
         $rateCapacity = $data['rate_id'] ? $repository->remainingMaxAvailable((int) $data['rate_id'], $this->date_start, $this->date_end) : null;

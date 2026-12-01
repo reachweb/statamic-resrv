@@ -48,7 +48,7 @@ class RateCpController extends Controller
         }
 
         return $query->orderBy('order')
-            ->with(['entries', 'baseRate:id,title'])
+            ->with(['entries', 'baseRate:id,title', 'additionalBaseRates'])
             ->withCount('dependentRates')
             ->get();
     }
@@ -85,7 +85,7 @@ class RateCpController extends Controller
 
         $missingBaseRateIds = $rates
             ->filter(fn (Rate $rate) => $rate->isShared() && $rate->base_rate_id)
-            ->pluck('base_rate_id')
+            ->flatMap(fn (Rate $rate) => $rate->inventoryRateIds())
             ->map(fn ($id) => (string) $id)
             ->reject(fn (string $id) => in_array($id, $presentIds, true))
             ->unique()
@@ -107,6 +107,7 @@ class RateCpController extends Controller
         $data = $this->applyCancellationPolicy($request->validate($this->validationRules($request)));
 
         $entries = Arr::pull($data, 'entries', []);
+        $additionalBaseRateIds = Arr::pull($data, 'additional_base_rate_ids', []);
 
         $data['order'] = Rate::where('collection', $data['collection'])
             ->where('base_rate_id', $data['base_rate_id'] ?? null)
@@ -118,6 +119,10 @@ class RateCpController extends Controller
 
         if (! $data['apply_to_all'] && ! empty($entries)) {
             $rate->entries()->sync($entries);
+        }
+
+        if ($rate->isShared() && ! empty($additionalBaseRateIds)) {
+            $rate->additionalBaseRates()->sync($additionalBaseRateIds);
         }
 
         Cache::forget('resrv_rates_exist');
@@ -135,6 +140,8 @@ class RateCpController extends Controller
 
         $hasEntries = array_key_exists('entries', $data);
         $entries = Arr::pull($data, 'entries', []);
+        $hasAdditionalBaseRates = array_key_exists('additional_base_rate_ids', $data);
+        $additionalBaseRateIds = Arr::pull($data, 'additional_base_rate_ids') ?? [];
 
         if (isset($data['slug']) && $data['slug'] !== $rate->slug) {
             Rate::renameTrashedSlugs($rate->collection, $data['slug']);
@@ -148,6 +155,10 @@ class RateCpController extends Controller
             $rate->entries()->sync($entries);
         }
 
+        if ($hasAdditionalBaseRates && $rate->isShared()) {
+            $rate->additionalBaseRates()->sync($additionalBaseRateIds);
+        }
+
         if ($request->inertia()) {
             return back();
         }
@@ -157,7 +168,7 @@ class RateCpController extends Controller
 
     public function destroy(Rate $rate): JsonResponse
     {
-        if ($rate->dependentRates()->exists()) {
+        if ($rate->dependentRates()->exists() || DB::table('resrv_rate_base_rates')->where('base_rate_id', $rate->id)->exists()) {
             return response()->json(
                 ['message' => 'Cannot delete a rate that is used as a base for other rates.'],
                 422
@@ -260,6 +271,24 @@ class RateCpController extends Controller
                     }
                     if ($baseRate->isRelative()) {
                         $fail('A relative rate cannot be used as a base rate.');
+                    }
+                },
+            ],
+            // The other base rates a shared rate draws from, such as the time blocks a trip spans.
+            'additional_base_rate_ids' => ['nullable', 'array', 'prohibited_unless:availability_type,shared'],
+            'additional_base_rate_ids.*' => [
+                'integer',
+                'distinct',
+                Rule::notIn([$rate?->id]),
+                function ($attribute, $value, $fail) use ($collection) {
+                    $baseRate = Rate::where('id', $value)->where('collection', $collection)->first();
+                    if (! $baseRate) {
+                        $fail('Each base rate must belong to the same collection.');
+
+                        return;
+                    }
+                    if ($baseRate->isShared() || $baseRate->isRelative()) {
+                        $fail('A shared or relative rate cannot be used as a base rate.');
                     }
                 },
             ],

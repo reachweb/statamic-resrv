@@ -56,6 +56,46 @@ class AvailabilityRepository
             : $rateId;
     }
 
+    /**
+     * The base rates besides the primary one that a shared rate draws from (time blocks), or none.
+     *
+     * @return list<int>
+     */
+    public function resolveAdditionalBaseRateIds(int $rateId): array
+    {
+        return $this->findRequestedRate($rateId)?->additionalBaseRateIds() ?? [];
+    }
+
+    /**
+     * Every rate whose availability rows a booking under $rateId takes stock from: the rate
+     * resolveBaseRateId() gives, then any additional base rates.
+     *
+     * @return list<int>
+     */
+    public function resolveInventoryRateIds(int $rateId): array
+    {
+        return array_values(array_unique([$this->resolveBaseRateId($rateId), ...$this->resolveAdditionalBaseRateIds($rateId)]));
+    }
+
+    /**
+     * Keeps a row only when each additional base rate of the requested rate has at least
+     * $quantity left for the same entry and day, so a shared rate drawing from several base
+     * rates is only available on days every one of them is. A no-op for every other rate.
+     */
+    protected function applyAdditionalBasesFilter(Builder $query, int $rateId, int $quantity): void
+    {
+        foreach ($this->resolveAdditionalBaseRateIds($rateId) as $baseRateId) {
+            $query->whereExists(function ($subQuery) use ($baseRateId, $quantity) {
+                $subQuery->selectRaw('1')
+                    ->from('resrv_availabilities as additional_base')
+                    ->whereColumn('additional_base.statamic_id', 'resrv_availabilities.statamic_id')
+                    ->whereColumn('additional_base.date', 'resrv_availabilities.date')
+                    ->where('additional_base.rate_id', $baseRateId)
+                    ->where('additional_base.available', '>=', $quantity);
+            });
+        }
+    }
+
     protected function applyRateFilter(Builder $query, int $rateId): void
     {
         // A soft-deleted requested rate must surface nothing. resolveBaseRateId() maps a shared rate
@@ -82,6 +122,17 @@ class AvailabilityRepository
                         ->orWhere(function ($q2) {
                             $q2->whereColumn('resrv_rates.base_rate_id', 'resrv_availabilities.rate_id')
                                 ->where('resrv_rates.availability_type', 'shared');
+                        })
+                        // The other base rates of a published shared rate: browsing needs their
+                        // rows to tell whether every block the rate takes is free.
+                        ->orWhere(function ($q2) {
+                            $q2->where('resrv_rates.availability_type', 'shared')
+                                ->whereExists(function ($pivot) {
+                                    $pivot->selectRaw('1')
+                                        ->from('resrv_rate_base_rates')
+                                        ->whereColumn('resrv_rate_base_rates.rate_id', 'resrv_rates.id')
+                                        ->whereColumn('resrv_rate_base_rates.base_rate_id', 'resrv_availabilities.rate_id');
+                                });
                         });
                 });
         });
@@ -97,6 +148,7 @@ class AvailabilityRepository
             ->where('date', '<', $date_end)
             ->where('available', '>=', $quantity)
             ->when($rateId, fn (Builder $query, int $rateId) => $this->applyRateFilter($query, $rateId))
+            ->when($rateId, fn (Builder $query, int $rateId) => $this->applyAdditionalBasesFilter($query, $rateId, $quantity))
             ->when(! $rateId, fn (Builder $query) => $this->applyPublishedRateFilter($query))
             ->groupBy('statamic_id', 'rate_id')
             ->havingRaw('count(statamic_id) = ?', [$duration]);
@@ -115,6 +167,7 @@ class AvailabilityRepository
             ->where('resrv_availabilities.available', '>=', $quantity)
             ->whereNull('resrv_rates.deleted_at')
             ->when($rateId, fn (Builder $query, int $rateId) => $this->applyRateFilter($query, $rateId))
+            ->when($rateId, fn (Builder $query, int $rateId) => $this->applyAdditionalBasesFilter($query, $rateId, $quantity))
             ->when(! $rateId, fn (Builder $query) => $this->applyPublishedRateFilter($query))
             ->groupBy('resrv_availabilities.statamic_id', 'resrv_availabilities.rate_id', 'resrv_rates.order')
             ->havingRaw('count(resrv_availabilities.date) = ?', [$duration])
@@ -268,10 +321,11 @@ class AvailabilityRepository
 
     protected function decrementShared(string $date_start, string $date_end, int $quantity, string $statamic_id, Rate $rate, int $reservationId, bool $isChildReservation = false, ?AvailabilityChangeReason $reason = null, ?int $parentReservationId = null): void
     {
-        $baseRateId = $rate->base_rate_id ?? $rate->id;
+        // Every base rate the rate draws from (time blocks), checked and taken in one transaction.
+        $inventoryRateIds = $rate->inventoryRateIds();
 
-        $changes = DB::transaction(function () use ($date_start, $date_end, $quantity, $statamic_id, $baseRateId, $rate, $reservationId, $isChildReservation) {
-            $availabilities = $this->getLockedAvailabilities($date_start, $date_end, $statamic_id, $baseRateId);
+        $changes = DB::transaction(function () use ($date_start, $date_end, $quantity, $statamic_id, $inventoryRateIds, $rate, $reservationId, $isChildReservation) {
+            $availabilities = $this->getLockedInventory($date_start, $date_end, $statamic_id, $inventoryRateIds);
 
             foreach ($availabilities as $availability) {
                 if ($availability->available < $quantity) {
@@ -289,10 +343,10 @@ class AvailabilityRepository
 
     protected function incrementShared(string $date_start, string $date_end, int $quantity, string $statamic_id, Rate $rate, int $reservationId, bool $isChildReservation = false, ?AvailabilityChangeReason $reason = null, ?int $parentReservationId = null): void
     {
-        $baseRateId = $rate->base_rate_id ?? $rate->id;
+        $inventoryRateIds = $rate->inventoryRateIds();
 
-        $changes = DB::transaction(function () use ($date_start, $date_end, $quantity, $statamic_id, $baseRateId, $reservationId, $isChildReservation) {
-            $availabilities = $this->getLockedAvailabilities($date_start, $date_end, $statamic_id, $baseRateId);
+        $changes = DB::transaction(function () use ($date_start, $date_end, $quantity, $statamic_id, $inventoryRateIds, $reservationId, $isChildReservation) {
+            $availabilities = $this->getLockedInventory($date_start, $date_end, $statamic_id, $inventoryRateIds);
 
             return $this->removeFromPending($availabilities, $reservationId, $quantity, $isChildReservation);
         });
@@ -307,6 +361,28 @@ class AvailabilityRepository
             ->where('date', '<', $date_end)
             ->where('statamic_id', $statamic_id)
             ->when($rateId, fn (Builder $query, int $rateId) => $query->where('rate_id', $rateId))
+            ->lockForUpdate()
+            ->get();
+    }
+
+    /**
+     * The locked rows of every given rate, for a shared rate that draws from several base rates.
+     *
+     * @param  list<int>  $rateIds
+     * @return Collection<int, Availability>
+     */
+    protected function getLockedInventory(string $date_start, string $date_end, string $statamic_id, array $rateIds)
+    {
+        if (count($rateIds) === 1) {
+            return $this->getLockedAvailabilities($date_start, $date_end, $statamic_id, $rateIds[0]);
+        }
+
+        return Availability::where('date', '>=', $date_start)
+            ->where('date', '<', $date_end)
+            ->where('statamic_id', $statamic_id)
+            ->whereIn('rate_id', $rateIds)
+            ->orderBy('rate_id')
+            ->orderBy('date')
             ->lockForUpdate()
             ->get();
     }

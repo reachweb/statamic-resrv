@@ -102,8 +102,22 @@
                         <Alert variant="default">
                             <div>{{ baseRateExplanation }}</div>
                         </Alert>
-                        <Field :label="__('Base rate')" :instructions="__('Only published, non-shared, non-relative rates in the same collection can be selected.')" :error="form.errors.base_rate_id">
+                        <Field :label="__('Base rate')" :instructions="__('Only non-shared, non-relative rates in the same collection can be selected. A base rate can stay unpublished: it is not offered itself, but its stock still counts.')" :error="form.errors.base_rate_id">
                             <Select v-model="form.base_rate_id" :options="availableBaseRates" />
+                        </Field>
+                        <Field
+                            v-if="form.availability_type === 'shared'"
+                            :label="__('Also takes stock from')"
+                            :instructions="__('Treat each base rate as a time block, such as morning, afternoon and evening. A booking takes one unit from the base rate and from each rate picked here, and a date is available only while all of them have stock. A full-day trip takes the morning and the afternoon; a morning trip takes only the morning.')"
+                            :error="additionalBaseRatesError"
+                        >
+                            <Combobox
+                                multiple
+                                :close-on-select="false"
+                                :placeholder="__('Select rates')"
+                                v-model="form.additional_base_rate_ids"
+                                :options="availableAdditionalBaseRates"
+                            />
                         </Field>
                     </div>
                 </Card>
@@ -164,7 +178,7 @@
 </template>
 
 <script setup>
-import { Alert, Button, Card, DateRangePicker, Field, Input, Panel, Select, Stack, Switch, Textarea } from '@statamic/cms/ui';
+import { Alert, Button, Card, Combobox, DateRangePicker, Field, Input, Panel, Select, Stack, Switch, Textarea } from '@statamic/cms/ui';
 import { useForm } from '@statamic/cms/inertia';
 import { computed, onMounted, ref, watch } from 'vue';
 import axios from 'axios';
@@ -196,6 +210,7 @@ const form = useForm({
     description: '',
     pricing_type: 'independent',
     base_rate_id: null,
+    additional_base_rate_ids: [],
     modifier_type: null,
     modifier_operation: null,
     modifier_amount: null,
@@ -254,6 +269,20 @@ const availableBaseRates = computed(() =>
         .map((rate) => ({ value: rate.id, label: rate.title })),
 );
 
+// Plain rates only (the server enforces the same rule), never this rate or its main base rate.
+const availableAdditionalBaseRates = computed(() =>
+    props.allRates
+        .filter((rate) => rate.id !== props.data.id && String(rate.id) !== String(form.base_rate_id))
+        .filter((rate) => rate.availability_type !== 'shared' && rate.pricing_type !== 'relative')
+        .map((rate) => ({ value: rate.id, label: rate.title })),
+);
+
+const additionalBaseRatesError = computed(() =>
+    form.errors.additional_base_rate_ids
+        ?? Object.entries(form.errors).find(([key]) => key.startsWith('additional_base_rate_ids.'))?.[1]
+        ?? null,
+);
+
 const needsBaseRate = computed(() =>
     form.pricing_type === 'relative' || form.availability_type === 'shared',
 );
@@ -267,7 +296,7 @@ const baseRateExplanation = computed(() => {
     if (relative) {
         return __('This rate derives its pricing from the selected base rate using the modifier configured in the Pricing section. Inventory is managed independently.');
     }
-    return __('This rate shares its inventory with the selected base rate. Pricing is managed independently — set this rate\'s own prices in the Availability calendar.');
+    return __('This rate shares its inventory with the selected base rate, and with any other base rates picked below. Pricing is managed independently — set this rate\'s own prices in the Availability calendar.');
 });
 
 const dateRangeErrors = computed(() => {
@@ -289,6 +318,12 @@ watch(() => form.collection, (newVal) => {
 watch(needsBaseRate, (needed) => {
     if (!needed) {
         form.base_rate_id = null;
+    }
+});
+
+watch(() => form.availability_type, (type) => {
+    if (type !== 'shared') {
+        form.additional_base_rate_ids = [];
     }
 });
 
@@ -315,6 +350,9 @@ function hydrateForm() {
     form.description = d.description ?? '';
     form.pricing_type = d.pricing_type ?? 'independent';
     form.base_rate_id = d.base_rate_id ?? null;
+    form.additional_base_rate_ids = (d.additional_base_rates ?? [])
+        .map((rate) => rate.id)
+        .filter((id) => String(id) !== String(form.base_rate_id));
     form.modifier_type = d.modifier_type ?? null;
     form.modifier_operation = d.modifier_operation ?? null;
     form.modifier_amount = d.modifier_amount ?? null;
