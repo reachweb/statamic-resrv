@@ -108,6 +108,65 @@ class Availability extends Model implements AvailabilityContract
         return $this->getAvailabilityCollection($entries)->resolve();
     }
 
+    /**
+     * One rate across several entries, such as a cruise across the boats that could sail it: the
+     * status of each entry for the search, in the order given, with its price where it has one.
+     *
+     * - available: bookable now.
+     * - booked: priced for every day, but out of stock (or the rate's cap is reached).
+     * - not_offered: no price for every day under the rate: the rate doesn't apply to the entry,
+     *   its restrictions rule the dates out, the entry is disabled, or no price was set.
+     *
+     * @param  array{date_start: string, date_end: string, quantity?: int, rate_id: int|string}  $data
+     * @param  list<string>  $entryIds  Default-site entry ids.
+     * @return array<string, array{status: string, price: ?string, original_price: ?string, payment: ?string}>
+     *
+     * @throws AvailabilityException When the dates or quantity are invalid.
+     */
+    public function getRateAvailabilityForEntries(array $data, array $entryIds): array
+    {
+        $available = $this->getAvailable($data, $entryIds, RateSorting::Order)['data'];
+        $rate = $this->getRate();
+
+        return collect($entryIds)->mapWithKeys(function (string $entryId) use ($available, $rate, $data) {
+            if ($row = $available->get($entryId)?->first()) {
+                return [$entryId => [
+                    'status' => 'available',
+                    'price' => $row['price'],
+                    'original_price' => $row['original_price'],
+                    'payment' => $row['payment'],
+                ]];
+            }
+
+            $pricing = $rate && $this->rateIsOfferedOn($rate, $entryId) ? $this->getPricing($data, $entryId) : false;
+
+            return [$entryId => [
+                'status' => $pricing ? 'booked' : 'not_offered',
+                'price' => $pricing['price'] ?? null,
+                'original_price' => $pricing['original_price'] ?? null,
+                'payment' => $pricing['payment'] ?? null,
+            ]];
+        })->all();
+    }
+
+    /**
+     * Whether the initiated search could book $rate on the entry if it had stock: everything
+     * ratePassesRestrictions() checks but the rate's cap, plus a priced row for every day.
+     */
+    protected function rateIsOfferedOn(Rate $rate, string $entryId): bool
+    {
+        $resrvEntry = Entry::query()->itemId($entryId)->first();
+
+        return $resrvEntry
+            && ! $resrvEntry->isDisabled()
+            && $rate->published
+            && $rate->appliesToEntry($entryId)
+            && $rate->isAvailableForDates($this->date_start, $this->date_end)
+            && $rate->meetsStayRestrictions($this->duration)
+            && $rate->meetsBookingLeadTime($this->date_start)
+            && AvailabilityRepository::itemPricedNightCount($this->date_start, $this->date_end, $entryId, (int) $rate->id) >= $this->duration;
+    }
+
     public function getAvailabilityForEntry($data, $statamic_id, bool $expireReservations = true, RateSorting $rateSorting = RateSorting::Order)
     {
         if ($expireReservations) {

@@ -4,8 +4,10 @@ namespace Reach\StatamicResrv\Tests;
 
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Reach\StatamicResrv\Models\Availability;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\RatePrice;
+use Reach\StatamicResrv\Models\Reservation;
 use Statamic\Entries\Entry;
 
 /**
@@ -113,5 +115,30 @@ trait CreatesCruises
             'quantity' => $quantity,
             'rate_id' => $cruise ? $this->cruises[$cruise]->id : null,
         ];
+    }
+
+    /** Book a cruise the way a checkout does: a reservation, then the stock taken from every block. */
+    protected function bookCruise(string $boat, string $cruise, int $day = 1): Reservation
+    {
+        $trip = $this->trip($day, $cruise);
+
+        $reservation = Reservation::factory()->create([
+            'item_id' => $this->boats[$boat]->id(),
+            'rate_id' => $trip['rate_id'],
+            'date_start' => $trip['date_start'],
+            'date_end' => $trip['date_end'],
+            'quantity' => 1,
+        ]);
+
+        app(Availability::class)->decrementAvailability(
+            date_start: $trip['date_start'],
+            date_end: $trip['date_end'],
+            quantity: 1,
+            statamic_id: $this->boats[$boat]->id(),
+            reservationId: $reservation->id,
+            rateId: $trip['rate_id'],
+        );
+
+        return $reservation;
     }
 }

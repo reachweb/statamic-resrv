@@ -9,6 +9,7 @@ use Reach\StatamicResrv\Livewire\AvailabilityCollection;
 use Reach\StatamicResrv\Livewire\AvailabilityControl;
 use Reach\StatamicResrv\Livewire\AvailabilityList;
 use Reach\StatamicResrv\Livewire\AvailabilityMultiResults;
+use Reach\StatamicResrv\Livewire\AvailabilityRateResults;
 use Reach\StatamicResrv\Livewire\AvailabilityResults;
 use Reach\StatamicResrv\Livewire\AvailabilitySearch;
 use Reach\StatamicResrv\Livewire\Checkout;
@@ -53,6 +54,7 @@ class ResrvLivewireProvider extends AddonServiceProvider
         Livewire::component('availability-multi-results', AvailabilityMultiResults::class);
         Livewire::component('availability-list', AvailabilityList::class);
         Livewire::component('availability-collection', AvailabilityCollection::class);
+        Livewire::component('availability-rate-results', AvailabilityRateResults::class);
         Livewire::component('availability-control', AvailabilityControl::class);
         Livewire::component('extras', Extras::class);
         Livewire::component('options', Options::class);

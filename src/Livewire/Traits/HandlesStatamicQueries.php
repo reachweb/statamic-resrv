@@ -5,6 +5,8 @@ namespace Reach\StatamicResrv\Livewire\Traits;
 use Illuminate\Support\Collection;
 use Reach\StatamicResrv\Exceptions\CheckoutEntryNotFound;
 use Reach\StatamicResrv\Models\Rate;
+use Statamic\Contracts\Entries\Entry as EntryContract;
+use Statamic\Contracts\Query\Builder as QueryBuilder;
 use Statamic\Facades\Entry;
 use Statamic\Facades\Site;
 
@@ -47,6 +49,38 @@ trait HandlesStatamicQueries
         }
 
         return $this->resolveEntryRates($entryId);
+    }
+
+    /**
+     * The default-site ids of an `entries` parameter: ids as an array or a comma-separated list, or
+     * an Entries field's value, which Antlers passes as a query builder, or as the entry's augmented
+     * array when the field holds one entry.
+     *
+     * @return list<string>
+     */
+    protected function entryIdsFromParameter(mixed $entries): array
+    {
+        if ($entries instanceof QueryBuilder) {
+            $entries = $entries->get();
+        }
+
+        if (is_string($entries)) {
+            $entries = explode(',', $entries);
+        } elseif ($entries instanceof EntryContract || (is_array($entries) && isset($entries['id']))) {
+            $entries = [$entries];
+        }
+
+        return collect($entries)
+            ->map(fn ($entry) => trim((string) match (true) {
+                $entry instanceof EntryContract => $entry->id(),
+                is_array($entry) => $entry['id'] ?? '',
+                default => $entry,
+            }))
+            ->filter()
+            ->map(fn (string $id) => $this->getDefaultSiteEntry($id)->id())
+            ->unique()
+            ->values()
+            ->all();
     }
 
     public function getCheckoutEntry()

@@ -28,30 +28,6 @@ class RateMultiBaseSharedTest extends TestCase
         $this->createCruiseFleet();
     }
 
-    protected function book(string $boat, string $cruise, int $day = 1): Reservation
-    {
-        $trip = $this->trip($day, $cruise);
-
-        $reservation = Reservation::factory()->create([
-            'item_id' => $this->boats[$boat]->id(),
-            'rate_id' => $trip['rate_id'],
-            'date_start' => $trip['date_start'],
-            'date_end' => $trip['date_end'],
-            'quantity' => 1,
-        ]);
-
-        app(Availability::class)->decrementAvailability(
-            date_start: $trip['date_start'],
-            date_end: $trip['date_end'],
-            quantity: 1,
-            statamic_id: $this->boats[$boat]->id(),
-            reservationId: $reservation->id,
-            rateId: $trip['rate_id'],
-        );
-
-        return $reservation;
-    }
-
     protected function bookable(string $boat, string $cruise, int $day = 1): bool
     {
         $result = app(Availability::class)->getAvailabilityForEntry($this->trip($day, $cruise), $this->boats[$boat]->id());
@@ -71,7 +47,7 @@ class RateMultiBaseSharedTest extends TestCase
     {
         $this->assertTrue($this->bookable('aegean', 'full-day'));
 
-        $this->book('aegean', 'full-day');
+        $this->bookCruise('aegean', 'full-day');
 
         $this->assertSame(0, $this->blockLeft('aegean', 'morning'));
         $this->assertSame(0, $this->blockLeft('aegean', 'afternoon'));
@@ -86,28 +62,28 @@ class RateMultiBaseSharedTest extends TestCase
 
     public function test_a_morning_half_day_leaves_the_afternoon_and_the_sunset_bookable()
     {
-        $this->book('aegean', 'morning-cruise');
+        $this->bookCruise('aegean', 'morning-cruise');
 
         $this->assertTrue($this->bookable('aegean', 'afternoon-cruise'));
         $this->assertTrue($this->bookable('aegean', 'sunset'));
         // The full day needs the morning too.
         $this->assertFalse($this->bookable('aegean', 'full-day'));
 
-        $this->book('aegean', 'afternoon-cruise');
-        $this->book('aegean', 'sunset');
+        $this->bookCruise('aegean', 'afternoon-cruise');
+        $this->bookCruise('aegean', 'sunset');
 
         $this->assertSame(0, $this->blockLeft('aegean', 'evening'));
     }
 
     public function test_two_morning_cruises_on_one_boat_cannot_both_be_booked()
     {
-        $this->book('aegean', 'morning-cruise');
+        $this->bookCruise('aegean', 'morning-cruise');
 
         $this->assertFalse($this->bookable('aegean', 'snorkel-morning'));
 
         $this->expectException(AvailabilityException::class);
 
-        $this->book('aegean', 'snorkel-morning');
+        $this->bookCruise('aegean', 'snorkel-morning');
     }
 
     public function test_a_checkout_that_loses_the_race_for_a_block_takes_nothing()
@@ -116,10 +92,10 @@ class RateMultiBaseSharedTest extends TestCase
         $this->assertTrue($this->bookable('aegean', 'afternoon-cruise'));
         $this->assertTrue($this->bookable('aegean', 'full-day'));
 
-        $this->book('aegean', 'afternoon-cruise');
+        $this->bookCruise('aegean', 'afternoon-cruise');
 
         try {
-            $this->book('aegean', 'full-day');
+            $this->bookCruise('aegean', 'full-day');
             $this->fail('The full day was booked without its afternoon.');
         } catch (AvailabilityException) {
             //
@@ -134,7 +110,7 @@ class RateMultiBaseSharedTest extends TestCase
 
     public function test_each_block_records_the_booking_as_pending()
     {
-        $reservation = $this->book('aegean', 'full-day');
+        $reservation = $this->bookCruise('aegean', 'full-day');
 
         foreach (['morning', 'afternoon'] as $block) {
             $row = Availability::where('statamic_id', $this->boats['aegean']->id())
@@ -148,7 +124,7 @@ class RateMultiBaseSharedTest extends TestCase
 
     public function test_releasing_a_full_day_restores_every_block()
     {
-        $reservation = $this->book('aegean', 'full-day');
+        $reservation = $this->bookCruise('aegean', 'full-day');
         $this->assertSame(0, $this->blockLeft('aegean', 'afternoon'));
 
         $reservation->expire();
@@ -159,7 +135,7 @@ class RateMultiBaseSharedTest extends TestCase
         $this->assertTrue($this->bookable('aegean', 'morning-cruise'));
         $this->assertTrue($this->bookable('aegean', 'full-day'));
 
-        $cancelled = $this->book('aegean', 'full-day');
+        $cancelled = $this->bookCruise('aegean', 'full-day');
 
         app(Availability::class)->incrementAvailability(
             date_start: $cancelled->date_start,
@@ -176,7 +152,7 @@ class RateMultiBaseSharedTest extends TestCase
 
     public function test_other_boats_and_other_days_are_untouched()
     {
-        $this->book('aegean', 'full-day');
+        $this->bookCruise('aegean', 'full-day');
 
         $this->assertTrue($this->bookable('ionian', 'full-day'));
         $this->assertTrue($this->bookable('ionian', 'morning-cruise'));
@@ -189,7 +165,7 @@ class RateMultiBaseSharedTest extends TestCase
     public function test_searching_one_cruise_across_the_boats_uses_the_combined_rule()
     {
         // The afternoon is the full day's second block, not the one its base_rate_id names.
-        $this->book('aegean', 'afternoon-cruise');
+        $this->bookCruise('aegean', 'afternoon-cruise');
 
         $result = app(Availability::class)->getAvailable($this->trip(1, 'full-day'), $this->boats->map->id()->values()->all());
 
@@ -203,7 +179,7 @@ class RateMultiBaseSharedTest extends TestCase
 
     public function test_browsing_every_cruise_lists_only_what_each_boat_can_still_sail()
     {
-        $this->book('aegean', 'afternoon-cruise');
+        $this->bookCruise('aegean', 'afternoon-cruise');
 
         $result = app(Availability::class)->getAvailable($this->trip(1), $this->boats->map->id()->values()->all());
 
@@ -217,7 +193,7 @@ class RateMultiBaseSharedTest extends TestCase
 
     public function test_one_boat_with_every_rate_lists_only_the_cruises_it_can_still_sail()
     {
-        $this->book('aegean', 'afternoon-cruise');
+        $this->bookCruise('aegean', 'afternoon-cruise');
 
         $result = app(Availability::class)->getAvailabilityForEntry(['rate_id' => 'any'] + $this->trip(1), $this->boats['aegean']->id());
 
@@ -231,7 +207,7 @@ class RateMultiBaseSharedTest extends TestCase
 
     public function test_the_calendar_shows_a_day_unavailable_when_any_block_of_the_cruise_is_taken()
     {
-        $this->book('aegean', 'afternoon-cruise');
+        $this->bookCruise('aegean', 'afternoon-cruise');
 
         $calendar = app(Availability::class)->getAvailabilityCalendar($this->boats['aegean']->id(), (string) $this->cruises['full-day']->id);
 
@@ -246,7 +222,7 @@ class RateMultiBaseSharedTest extends TestCase
 
     public function test_the_list_of_available_days_skips_days_a_block_is_taken()
     {
-        $this->book('aegean', 'afternoon-cruise', day: 2);
+        $this->bookCruise('aegean', 'afternoon-cruise', day: 2);
 
         $dates = app(Availability::class)->getAvailableDatesFromDate(
             $this->boats['aegean']->id(),
@@ -305,8 +281,8 @@ class RateMultiBaseSharedTest extends TestCase
 
         $this->assertSame(['status' => true, 'available' => 2], array_intersect_key($quote(), ['status' => 1, 'available' => 1]));
 
-        $this->book('aegean', 'afternoon-cruise');
-        $this->book('aegean', 'afternoon-cruise');
+        $this->bookCruise('aegean', 'afternoon-cruise');
+        $this->bookCruise('aegean', 'afternoon-cruise');
 
         $this->assertSame(['status' => false, 'available' => 0], array_intersect_key($quote(), ['status' => 1, 'available' => 1]));
     }

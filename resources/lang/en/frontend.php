@@ -143,4 +143,11 @@ return [
     'paymentOfflineNoInstructions' => 'This reservation is not paid online: payment is arranged directly with us. Please contact us for the payment details and quote your booking reference :reference. We will confirm your reservation as soon as the payment arrives.',
     'paymentMountFailed' => 'We could not start the payment process. Please try again or contact us for assistance.',
     'paymentAttemptStillOpen' => 'An earlier payment attempt for this reservation is still open with the payment provider. If you did not complete it, you can try again after :date.',
+    'entryAvailable' => 'Available',
+    'entryBooked' => 'Booked',
+    'entryNotOffered' => 'Not offered on these dates',
+    'chooseEntry' => 'Choose',
+    'entryChosen' => 'Chosen',
+    'entryNotAvailable' => 'This item cannot be booked for your search. Please choose another.',
+    'selectAnEntry' => 'Please choose an item to book.',
 ];
