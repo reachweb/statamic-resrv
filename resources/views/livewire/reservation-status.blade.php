@@ -110,7 +110,7 @@
                         <p class="font-medium text-gray-500 truncate">
                             {{ trans('statamic-resrv::frontend.reservationPeriod') }}
                             @if ($child->rate_id)
-                            &middot; {{ $child->getRateLabel() }}
+                            &middot; {{ $child->getRateLabel(\Statamic\Facades\Site::current()->handle()) }}
                             @endif
                         </p>
                         <p class="text-gray-900 truncate">
@@ -150,7 +150,7 @@
                             {{ trans('statamic-resrv::frontend.property') }}
                         </p>
                         <p class="text-gray-900 truncate">
-                            {{ $reservation->getRateLabel() }}
+                            {{ $reservation->getRateLabel(\Statamic\Facades\Site::current()->handle()) }}
                         </p>
                     </div>
                     @endif

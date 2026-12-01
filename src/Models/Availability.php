@@ -672,7 +672,7 @@ class Availability extends Model implements AvailabilityContract
             'original_price' => $prices['originalPrice']?->format(),
             'payment' => $this->calculatePayment($prices['reservationPrice'])->format(),
             'rate_id' => $effectiveRateId,
-            'rateLabel' => $rate?->title,
+            'rateLabel' => $rate?->titleFor(),
             'cancellation_policy' => $this->resolveCancellationPolicyData($rate, $effectiveRateId),
         ]);
     }

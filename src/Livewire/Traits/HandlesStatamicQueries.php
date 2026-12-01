@@ -31,7 +31,7 @@ trait HandlesStatamicQueries
         }
 
         return $this->getRatesForEntry($entryId)
-            ->mapWithKeys(fn ($rate) => [$rate->id => $rate->title])
+            ->mapWithKeys(fn ($rate) => [$rate->id => $rate->titleFor()])
             ->toArray();
     }
 

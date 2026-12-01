@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Reach\StatamicResrv\Database\Factories\ChildReservationFactory;
 use Reach\StatamicResrv\Money\Price as PriceClass;
+use Statamic\Facades\Site;
 
 class ChildReservation extends Model
 {
@@ -51,9 +52,12 @@ class ChildReservation extends Model
         return $this->belongsTo(Rate::class, 'rate_id')->withTrashed();
     }
 
-    public function getRateLabel(): string
+    /** The rate's title on $site, or on the site of the reservation it belongs to (Reservation::getRateLabel()). */
+    public function getRateLabel(?string $site = null): string
     {
-        return $this->rate?->title ?? 'Default';
+        $site ??= $this->parent?->site ?? Site::default()->handle();
+
+        return $this->rate?->titleFor($site) ?? 'Default';
     }
 
     public function getPropertyAttributeLabel(): string

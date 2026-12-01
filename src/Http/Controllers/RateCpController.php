@@ -8,6 +8,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -17,6 +18,7 @@ use Reach\StatamicResrv\Enums\ReservationStatus;
 use Reach\StatamicResrv\Helpers\ResrvHelper;
 use Reach\StatamicResrv\Models\Entry;
 use Reach\StatamicResrv\Models\Rate;
+use Statamic\Facades\Site;
 
 class RateCpController extends Controller
 {
@@ -27,6 +29,7 @@ class RateCpController extends Controller
 
         return Inertia::render('resrv::Rates/Index', [
             'collections' => $collections,
+            'sites' => $this->translationSites(),
             'selectedCollection' => $selectedCollection,
             'rates' => $this->ratesForCollection($selectedCollection),
         ]);
@@ -108,6 +111,7 @@ class RateCpController extends Controller
 
         $entries = Arr::pull($data, 'entries', []);
         $additionalBaseRateIds = Arr::pull($data, 'additional_base_rate_ids', []);
+        $data['translations'] = $this->cleanTranslations($data['translations'] ?? null);
 
         $data['order'] = Rate::where('collection', $data['collection'])
             ->where('base_rate_id', $data['base_rate_id'] ?? null)
@@ -143,6 +147,10 @@ class RateCpController extends Controller
         $hasAdditionalBaseRates = array_key_exists('additional_base_rate_ids', $data);
         $additionalBaseRateIds = Arr::pull($data, 'additional_base_rate_ids') ?? [];
 
+        if (array_key_exists('translations', $data)) {
+            $data['translations'] = $this->cleanTranslations($data['translations']);
+        }
+
         if (isset($data['slug']) && $data['slug'] !== $rate->slug) {
             Rate::renameTrashedSlugs($rate->collection, $data['slug']);
         }
@@ -164,6 +172,26 @@ class RateCpController extends Controller
         }
 
         return response()->json(['id' => $rate->id]);
+    }
+
+    /** The sites a rate can have its own title and description on: every one but the default. */
+    protected function translationSites(): SupportCollection
+    {
+        return Site::all()
+            ->reject(fn ($site) => $site->handle() === Site::default()->handle())
+            ->map(fn ($site) => ['handle' => $site->handle(), 'name' => $site->name()])
+            ->values();
+    }
+
+    /** Drop blank values, which fall back to the default site's, and sites left with none. */
+    protected function cleanTranslations(?array $translations): ?array
+    {
+        $clean = collect($translations ?? [])
+            ->map(fn (array $values) => array_filter($values, fn ($value) => filled($value)))
+            ->filter()
+            ->all();
+
+        return $clean === [] ? null : $clean;
     }
 
     public function destroy(Rate $rate): JsonResponse
@@ -242,6 +270,19 @@ class RateCpController extends Controller
                 })->ignore($ignoreId),
             ],
             'description' => ['nullable', 'string'],
+            // The title and description on the other sites: [site handle => [title, description]].
+            'translations' => [
+                'nullable',
+                'array',
+                function ($attribute, $value, $fail) {
+                    if (array_diff(array_keys($value), $this->translationSites()->pluck('handle')->all()) !== []) {
+                        $fail(__('Translations can only be for the sites other than the default.'));
+                    }
+                },
+            ],
+            'translations.*' => ['array:title,description'],
+            'translations.*.title' => ['nullable', 'string', 'max:255'],
+            'translations.*.description' => ['nullable', 'string'],
             'pricing_type' => [
                 'required',
                 Rule::in(['independent', 'relative']),

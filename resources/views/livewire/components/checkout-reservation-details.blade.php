@@ -48,7 +48,7 @@
                 {{ trans('statamic-resrv::frontend.property') }}
             </p>
             <p class="text-gray-900 truncate">
-                {{ $reservation->getRateLabel() }}
+                {{ $reservation->getRateLabel(\Statamic\Facades\Site::current()->handle()) }}
             </p>
         </div>
         @endif

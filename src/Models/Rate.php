@@ -16,6 +16,7 @@ use Reach\StatamicResrv\Enums\CancellationPolicy;
 use Reach\StatamicResrv\Facades\Price;
 use Reach\StatamicResrv\Money\Price as PriceClass;
 use Reach\StatamicResrv\Scopes\OrderScope;
+use Statamic\Facades\Site;
 
 class Rate extends Model
 {
@@ -52,6 +53,7 @@ class Rate extends Model
         'title',
         'slug',
         'description',
+        'translations',
         'pricing_type',
         'base_rate_id',
         'modifier_type',
@@ -77,6 +79,7 @@ class Rate extends Model
     protected $casts = [
         'apply_to_all' => 'boolean',
         'published' => 'boolean',
+        'translations' => 'array',
         'refundable' => 'boolean',
         'require_price_override' => 'boolean',
         'date_start' => 'date',
@@ -265,6 +268,25 @@ class Rate extends Model
     public function hasIndependentSharedPricing(): bool
     {
         return $this->isShared() && ! $this->isRelative();
+    }
+
+    /** The title on $site (the current site when null), or the default site's when it has none. */
+    public function titleFor(?string $site = null): string
+    {
+        return $this->translated('title', $site) ?? $this->title;
+    }
+
+    /** The description on $site (the current site when null), or the default site's when it has none. */
+    public function descriptionFor(?string $site = null): ?string
+    {
+        return $this->translated('description', $site) ?? $this->description;
+    }
+
+    protected function translated(string $field, ?string $site): ?string
+    {
+        $value = $this->translations[$site ?? Site::current()->handle()][$field] ?? null;
+
+        return filled($value) ? $value : null;
     }
 
     public function appliesToEntry(string $statamicId): bool

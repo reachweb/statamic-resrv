@@ -6,6 +6,7 @@ defineProps({
     collections: { type: Array, required: true },
     selectedCollection: { type: String, default: null },
     rates: { type: Array, default: () => [] },
+    sites: { type: Array, default: () => [] },
 });
 </script>
 
@@ -17,6 +18,7 @@ defineProps({
             :collections="collections"
             :initial-selected-collection="selectedCollection"
             :rates="rates"
+            :sites="sites"
         />
     </div>
 </template>

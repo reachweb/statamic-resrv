@@ -31,6 +31,7 @@ use Reach\StatamicResrv\Support\AddonQuote;
 use Reach\StatamicResrv\Support\CheckoutFormResolver;
 use Statamic\Contracts\Entries\Entry as EntryContract;
 use Statamic\Facades\Entry;
+use Statamic\Facades\Site;
 
 class Reservation extends Model
 {
@@ -51,6 +52,7 @@ class Reservation extends Model
         'date_end',
         'quantity',
         'rate_id',
+        'site',
         'cancellation_policy',
         'free_cancellation_period',
         'price',
@@ -191,16 +193,22 @@ class Reservation extends Model
         return $data;
     }
 
-    public function getRateLabel(): string
+    /**
+     * The rate's title on $site: the visitor's on the frontend. Without one, the site the reservation
+     * was booked on, as emails and the CP show it, or the default site's for a reservation without.
+     */
+    public function getRateLabel(?string $site = null): string
     {
+        $site ??= $this->site ?? Site::default()->handle();
+
         if ($this->isParent()) {
             return $this->childs
-                ->map(fn ($child) => $child->getRateLabel())
+                ->map(fn ($child) => $child->getRateLabel($site))
                 ->unique()
                 ->implode(', ');
         }
 
-        return $this->rate?->title ?? 'Default';
+        return $this->rate?->titleFor($site) ?? 'Default';
     }
 
     /**

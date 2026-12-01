@@ -24,6 +24,7 @@ use Reach\StatamicResrv\Resources\ReservationResource;
 use Reach\StatamicResrv\Support\ManualReservationCreator;
 use Reach\StatamicResrv\Support\ReservationRefundProcessor;
 use Statamic\Facades\Scope;
+use Statamic\Facades\Site;
 use Statamic\Facades\User as StatamicUser;
 use Statamic\Http\Requests\FilteredRequest;
 use Statamic\Query\Scopes\Filters\Concerns\QueriesFilters;
@@ -140,11 +141,13 @@ class ReservationCpController extends Controller
 
     protected function serializeReservation(Reservation $reservation, $entry): array
     {
-        $childRateLabels = $reservation->childs->map(fn ($child) => $child->getRateLabel());
+        // In the site the reservation was booked on.
+        $site = $reservation->site ?? Site::default()->handle();
+        $childRateLabels = $reservation->childs->map(fn ($child) => $child->getRateLabel($site));
 
         $rateLabel = $reservation->isParent()
             ? $childRateLabels->unique()->implode(', ')
-            : ($reservation->rate?->title ?? 'Default');
+            : $reservation->getRateLabel($site);
 
         $entryArray = is_array($entry)
             ? $entry

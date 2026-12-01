@@ -54,6 +54,24 @@
                 </Card>
             </Panel>
 
+            <Panel v-if="sites.length" :heading="__('Translations')">
+                <Card>
+                    <div class="space-y-6">
+                        <p class="text-sm text-gray-600 dark:text-gray-400">
+                            {{ __('The title and description visitors see on each site. Leave a field empty to use the one above.') }}
+                        </p>
+                        <div v-for="site in sites" :key="site.handle" class="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-6">
+                            <Field :label="__('Title') + ' (' + site.name + ')'" :error="form.errors['translations.' + site.handle + '.title'] || form.errors.translations">
+                                <Input v-model="form.translations[site.handle].title" :placeholder="form.title" />
+                            </Field>
+                            <Field :label="__('Description') + ' (' + site.name + ')'" :error="form.errors['translations.' + site.handle + '.description']">
+                                <Textarea v-model="form.translations[site.handle].description" :placeholder="form.description" />
+                            </Field>
+                        </div>
+                    </div>
+                </Card>
+            </Panel>
+
             <Panel :heading="__('Pricing')">
                 <Card>
                     <div class="space-y-6">
@@ -192,6 +210,8 @@ const props = defineProps({
     allRates: { type: Array, default: () => [] },
     collections: { type: Array, default: () => [] },
     selectedCollection: { type: String, default: null },
+    // The sites other than the default: [{ handle, name }].
+    sites: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(['closed', 'saved']);
@@ -208,6 +228,7 @@ const form = useForm({
     title: '',
     slug: '',
     description: '',
+    translations: {},
     pricing_type: 'independent',
     base_rate_id: null,
     additional_base_rate_ids: [],
@@ -348,6 +369,10 @@ function hydrateForm() {
     form.title = d.title ?? '';
     form.slug = d.slug ?? '';
     form.description = d.description ?? '';
+    form.translations = Object.fromEntries(props.sites.map((site) => [site.handle, {
+        title: d.translations?.[site.handle]?.title ?? '',
+        description: d.translations?.[site.handle]?.description ?? '',
+    }]));
     form.pricing_type = d.pricing_type ?? 'independent';
     form.base_rate_id = d.base_rate_id ?? null;
     form.additional_base_rate_ids = (d.additional_base_rates ?? [])

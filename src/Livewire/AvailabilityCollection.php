@@ -325,7 +325,7 @@ class AvailabilityCollection extends Component
             return [];
         }
 
-        return Rate::whereIn('id', $rateIds)->pluck('title', 'id')->toArray();
+        return Rate::whereIn('id', $rateIds)->get()->mapWithKeys(fn (Rate $rate) => [$rate->id => $rate->titleFor()])->all();
     }
 
     public function select(string $entryId, ?int $rateId = null): void

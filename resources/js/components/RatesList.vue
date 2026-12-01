@@ -147,6 +147,7 @@
             :all-rates="props.rates"
             :collections="props.collections"
             :selected-collection="selectedCollection"
+            :sites="props.sites"
             @closed="togglePanel"
             @saved="togglePanel"
         />
@@ -175,6 +176,7 @@ const props = defineProps({
     collections: { type: Array, required: true },
     initialSelectedCollection: { type: String, default: null },
     rates: { type: Array, default: () => [] },
+    sites: { type: Array, default: () => [] },
 });
 
 const toast = useToast();
