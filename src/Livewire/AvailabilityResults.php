@@ -37,7 +37,6 @@ class AvailabilityResults extends Component
     #[Locked]
     public Collection $availability;
 
-    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     #[Locked]

@@ -7,7 +7,6 @@ use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Component;
-use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
@@ -26,7 +25,6 @@ class AvailabilityList extends Component
     #[Locked]
     public string $entryId;
 
-    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     #[Locked]

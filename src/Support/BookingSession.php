@@ -4,6 +4,7 @@ namespace Reach\StatamicResrv\Support;
 
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Support\Facades\Session;
+use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Statamic\Facades\Entry;
 use Statamic\Facades\Site;
 
@@ -37,6 +38,11 @@ final class BookingSession
         }
 
         return is_array($search) ? $search : [];
+    }
+
+    public function putSearch(AvailabilityData $search): void
+    {
+        Session::put(self::SEARCH, $search->toArray());
     }
 
     public function forgetSearch(): void

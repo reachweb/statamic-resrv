@@ -11,7 +11,6 @@ use Livewire\WithPagination;
 use Reach\StatamicResrv\Enums\RateSorting;
 use Reach\StatamicResrv\Exceptions\AvailabilityException;
 use Reach\StatamicResrv\Exceptions\CutoffException;
-use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Rate;
@@ -71,7 +70,6 @@ class AvailabilityCollection extends Component
     #[Locked]
     public array $overrideRates = [];
 
-    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     // False when the last search failed validation, so rows() skips querying with
@@ -344,9 +342,10 @@ class AvailabilityCollection extends Component
             $this->data->rate = (string) $rateId;
         }
 
-        // If the entry has a detail page, send the visitor there — the #[Session] search
-        // carries over and the single-entry components take the booking from there.
+        // If the entry has a detail page, send the visitor there with the search and the chosen
+        // rate in the session; the single-entry components take the booking from there.
         if ($entry->url()) {
+            app(BookingSession::class)->putSearch($this->data);
             $this->redirect($entry->url());
 
             return;
