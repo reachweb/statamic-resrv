@@ -57,6 +57,17 @@ Route::get('/__t/rate-entry/{slug}', function (string $slug) {
 
 Route::get('/__t/rate-collection', fn () => view('dusk.rate-collection'));
 
+/*
+ * A search and results page whose results render the Extras component, for any entry by
+ * slug. AddonSelectionSurvivesTest picks an extra here, reloads, and books from the
+ * all-rates listing, where no Extras component renders.
+ */
+Route::get('/__t/results-addons/{slug}', function (string $slug) {
+    $entry = Entry::query()->where('slug', $slug)->first();
+
+    return view('dusk.results-addons', ['entryId' => $entry?->id()]);
+});
+
 Route::get('/__t/rate-bar', fn () => view('dusk.rate-bar'));
 
 /*
