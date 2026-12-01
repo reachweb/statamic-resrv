@@ -846,16 +846,64 @@ class Availability extends Model implements AvailabilityContract
 
     public function getAvailabilityCalendar(string $id, ?string $rateId): array
     {
+        return $this->calendarRows($id, $rateId)
+            ->groupBy(fn ($item) => Carbon::parse($item->date)->format('Y-m-d'))
+            ->map(fn ($item) => $item->sortBy(fn ($row) => (int) $row->price->raw())->firstWhere('available', '>', 0))
+            // Drop dates whose every row is sold out (firstWhere returns null) so the calendar
+            // contract is "date => cheapest available row", never a null mixed in with arrays.
+            ->filter()
+            ->toArray();
+    }
+
+    /**
+     * The calendar of one rate across several entries, such as a cruise across the boats that
+     * sail it. A day is available when any entry can take the rate, at the lowest price among
+     * those entries; `available` counts the units free across them. A day the rate is offered
+     * on but every entry is taken is booked. Days no entry offers the rate on, with no price,
+     * outside its dates or its booking lead time, are left out, like unavailable days on the
+     * calendar of one entry.
+     *
+     * @param  list<string>  $entryIds  Default-site entry ids.
+     * @return array<string, array{date: string, status: 'available'|'booked', price: ?string, available: int, statamic_id: ?string, rate_id: int}>
+     */
+    public function getAvailabilityCalendarForEntries(array $entryIds, int|string $rateId): array
+    {
+        return collect($entryIds)
+            ->flatMap(fn (string $id) => $this->calendarRows($id, (string) $rateId))
+            ->groupBy(fn ($row) => Carbon::parse($row->date)->format('Y-m-d'))
+            ->map(function (Collection $rows, string $date) use ($rateId) {
+                $free = $rows->where('available', '>', 0);
+                $cheapest = $free->sortBy(fn ($row) => (int) $row->price->raw())->first();
+
+                return [
+                    'date' => $date,
+                    'status' => $cheapest ? 'available' : 'booked',
+                    'price' => $cheapest?->price->format(),
+                    'available' => (int) $free->sum('available'),
+                    'statamic_id' => $cheapest?->statamic_id,
+                    'rate_id' => (int) $rateId,
+                ];
+            })
+            ->sortKeys()
+            ->toArray();
+    }
+
+    /**
+     * Every row the calendar of $id shows from today on: with a rate, the rows the rate is offered
+     * on, priced for it, and with their available lowered to what the rate can still take.
+     */
+    protected function calendarRows(string $id, ?string $rateId): Collection
+    {
         $rate = $rateId ? Rate::find((int) $rateId) : null;
 
         if ($rateId && ! $rate) {
-            return [];
+            return collect();
         }
 
         if ($rate) {
             $rate->loadMissing('entries');
             if (! $rate->published || ! $rate->appliesToEntry($id)) {
-                return [];
+                return collect();
             }
         }
 
@@ -906,7 +954,12 @@ class Availability extends Model implements AvailabilityContract
                 [$rangeStart, $rangeEnd] = $this->exhaustedDateWindow($results);
                 $exhaustedDates = app(AvailabilityRepositoryClass::class)->getExhaustedDatesForRate($rate, 1, $rangeStart, $rangeEnd);
                 if ($exhaustedDates->isNotEmpty()) {
-                    $results = $results->reject(fn ($item) => $exhaustedDates->contains($item->date));
+                    // The rate's cap is reached: offered, but taken.
+                    $results->each(function ($item) use ($exhaustedDates) {
+                        if ($exhaustedDates->contains(Carbon::parse($item->date)->toDateString())) {
+                            $item->available = 0;
+                        }
+                    });
                 }
             }
         }
@@ -915,13 +968,7 @@ class Availability extends Model implements AvailabilityContract
             $results = $this->expandCalendarWithPublishedRates($results, $id);
         }
 
-        return $results
-            ->groupBy(fn ($item) => Carbon::parse($item->date)->format('Y-m-d'))
-            ->map(fn ($item) => $item->sortBy(fn ($row) => (int) $row->price->raw())->firstWhere('available', '>', 0))
-            // Drop dates whose every row is sold out (firstWhere returns null) so the calendar
-            // contract is "date => cheapest available row", never a null mixed in with arrays.
-            ->filter()
-            ->toArray();
+        return $results;
     }
 
     protected function expandCalendarWithPublishedRates(Collection $baseResults, string $entryId): Collection

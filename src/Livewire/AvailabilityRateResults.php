@@ -84,7 +84,7 @@ class AvailabilityRateResults extends Component
     {
         $this->entryIds = $this->entryIdsFromParameter($entries);
 
-        $this->rateId = (int) $this->resolveRate($rate)->id;
+        $this->rateId = (int) $this->resolveRate($rate, $this->entryIds)->id;
 
         if ($entries === null) {
             $this->entryIds = $this->entriesTheRateAppliesTo();
@@ -230,25 +230,6 @@ class AvailabilityRateResults extends Component
     protected function canBook(string $entryId): bool
     {
         return ($this->rows[$entryId]['status'] ?? null) === 'available';
-    }
-
-    protected function resolveRate(int|string $rate): Rate
-    {
-        if (is_int($rate) || ctype_digit($rate)) {
-            return Rate::findOrFail((int) $rate);
-        }
-
-        $collections = ResrvEntry::whereIn('item_id', $this->entryIds)->distinct()->pluck('collection');
-
-        $matches = Rate::where('slug', $rate)
-            ->when($collections->isNotEmpty(), fn ($query) => $query->whereIn('collection', $collections))
-            ->get();
-
-        if ($matches->count() !== 1) {
-            throw new \InvalidArgumentException("The availability-rate-results component found {$matches->count()} rates with the slug \"{$rate}\". Pass the rate's id, or entries from its collection.");
-        }
-
-        return $matches->first();
     }
 
     /** @return list<string> The enabled entries of the rate's collection that it applies to. */

@@ -150,4 +150,5 @@ return [
     'entryChosen' => 'Chosen',
     'entryNotAvailable' => 'This item cannot be booked for your search. Please choose another.',
     'selectAnEntry' => 'Please choose an item to book.',
+    'dateBooked' => 'Booked',
 ];
