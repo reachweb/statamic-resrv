@@ -88,6 +88,20 @@ final class BookingSession
         return (array) Session::get(self::CART, []);
     }
 
+    /** Save the cart together with the entry that owns it. */
+    public function putCart(string $entryId, array $selections): void
+    {
+        Session::put([
+            self::CART => array_values($selections),
+            self::CART_OWNER => $this->owner($entryId),
+        ]);
+    }
+
+    public function forgetCart(): void
+    {
+        Session::forget([self::CART, self::CART_OWNER]);
+    }
+
     /**
      * A selection names the entry that owns it. One without an owner (an array or a form object
      * written by v6.6.0 or earlier) belongs to whichever entry reads it.

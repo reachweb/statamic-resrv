@@ -6,7 +6,6 @@ use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
-use Livewire\Attributes\Session;
 use Livewire\Component;
 use Reach\StatamicResrv\Exceptions\AvailabilityException;
 use Reach\StatamicResrv\Facades\Price;
@@ -68,7 +67,6 @@ class AvailabilityMultiResults extends Component
     public array $rateQuantities = [];
 
     /** @var array<int, array{date_start: string, date_end: string, rate_id: int, quantity: int, price: string, rate_label: string}> */
-    #[Session('resrv-multi-selections')]
     public array $selections = [];
 
     /**
@@ -87,20 +85,18 @@ class AvailabilityMultiResults extends Component
         $session = app(BookingSession::class);
 
         // Session-backed selections/extras/options are scoped to the entry
-        // that owns the cart. Wipe stale add-on state when the persisted cart
-        // belongs to a *different* entry, or to none at all (because the
-        // previous cart was already converted into a reservation by checkout()
-        // — checkout() intentionally leaves resrv-extras/resrv-options behind
-        // so the Checkout component can copy them onto the reservation, and
-        // we are the ones cleaning them up on the next multi-results visit).
-        // No Extras/Options child renders without a cart to do it.
-        $cartOwner = session(self::CART_OWNER_SESSION_KEY);
-        if ($cartOwner !== $this->entryId) {
-            $this->selections = [];
+        // that owns the cart. Wipe stale cart and add-on state when the
+        // persisted cart belongs to a *different* entry, or to none at all
+        // (because the previous cart was already converted into a reservation
+        // by checkout() — checkout() intentionally leaves resrv-extras/
+        // resrv-options behind so the Checkout component can copy them onto
+        // the reservation, and we are the ones cleaning them up on the next
+        // multi-results visit). No Extras/Options child renders without a
+        // cart to do it.
+        $this->selections = $session->cart($this->entryId);
+        if (empty($this->selections)) {
+            $session->forgetCart();
             $session->forgetAddons();
-            if ($cartOwner !== null) {
-                session()->forget(self::CART_OWNER_SESSION_KEY);
-            }
         }
 
         $this->enabledExtras->extras = collect($session->extras($this->entryId));
@@ -218,7 +214,8 @@ class AvailabilityMultiResults extends Component
         }
 
         $this->rateQuantities = [];
-        $this->markCartOwner();
+        // Saved at once, so the Extras/Options children this request renders price for the new cart.
+        app(BookingSession::class)->putCart($this->entryId, $this->selections);
         $this->recalculateAddonPricing();
         $this->dispatch('multi-selections-updated');
     }
@@ -229,8 +226,10 @@ class AvailabilityMultiResults extends Component
         $this->selections = array_values($this->selections);
 
         if (empty($this->selections)) {
-            $this->forgetCartOwner();
+            app(BookingSession::class)->forgetCart();
             app(BookingSession::class)->forgetAddons();
+        } else {
+            app(BookingSession::class)->putCart($this->entryId, $this->selections);
         }
 
         $this->recalculateAddonPricing();
@@ -240,20 +239,10 @@ class AvailabilityMultiResults extends Component
     public function clearSelections(): void
     {
         $this->selections = [];
-        $this->forgetCartOwner();
+        app(BookingSession::class)->forgetCart();
         app(BookingSession::class)->forgetAddons();
         $this->recalculateAddonPricing();
         $this->dispatch('multi-selections-updated');
-    }
-
-    protected function markCartOwner(): void
-    {
-        session()->put(self::CART_OWNER_SESSION_KEY, $this->entryId);
-    }
-
-    protected function forgetCartOwner(): void
-    {
-        session()->forget(self::CART_OWNER_SESSION_KEY);
     }
 
     #[Computed]
@@ -320,7 +309,7 @@ class AvailabilityMultiResults extends Component
             // any multi-results page wipes the stale add-on state, since the
             // cart owner no longer matches.
             $this->selections = [];
-            $this->forgetCartOwner();
+            app(BookingSession::class)->forgetCart();
 
             $this->redirect($this->getCheckoutEntry()->url());
         } catch (AvailabilityException $exception) {

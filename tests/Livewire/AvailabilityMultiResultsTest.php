@@ -1593,7 +1593,7 @@ class AvailabilityMultiResultsTest extends TestCase
      */
     public function test_selections_preserved_when_remounting_same_entry()
     {
-        [$entryId, $adultsRate] = $this->createMultiRateEntry();
+        [$entryId, $adultsRate, $childrenRate] = $this->createMultiRateEntry();
 
         // Mount, add a selection — this persists the cart in the session and
         // marks the cart owner.
@@ -1612,6 +1612,18 @@ class AvailabilityMultiResultsTest extends TestCase
         $this->assertCount(1, $componentB->get('selections'));
         $this->assertEquals($adultsRate->id, $componentB->get('selections.0.rate_id'));
         $this->assertEquals(2, $componentB->get('selections.0.quantity'));
+
+        // Removing a line from a two-line cart saves the line that is left.
+        $componentB->dispatch('availability-search-updated', $this->searchPayload())
+            ->call('updateRateQuantity', $childrenRate->id, 1)
+            ->call('addSelections')
+            ->assertCount('selections', 2)
+            ->call('removeSelection', 0);
+
+        $componentC = Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId]);
+
+        $this->assertCount(1, $componentC->get('selections'));
+        $this->assertEquals($childrenRate->id, $componentC->get('selections.0.rate_id'));
     }
 
     public function test_checkout_preserves_session_addons_for_checkout_to_consume()
@@ -1775,6 +1787,28 @@ class AvailabilityMultiResultsTest extends TestCase
         $extrasComponent->dispatch('multi-selections-updated');
 
         $this->assertEquals('18.60', $extrasComponent->get('enabledExtras.extras')->first()['price']);
+    }
+
+    /**
+     * Adding the first selection renders the cart's Extras child in the same request. It must
+     * price the extras for that cart (4.65 a night × 2 nights × 2 units = 18.60), not for the
+     * search (9.30), so the cart has to be in the session before the child renders.
+     */
+    public function test_extras_rendered_with_the_first_selection_are_priced_for_the_cart()
+    {
+        [$entryId, $adultsRate] = $this->createMultiRateEntry();
+
+        $extra = ResrvExtra::factory()->create();
+        ResrvEntry::whereItemId($entryId)->extras()->attach($extra->id);
+
+        Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId, 'showExtras' => true])
+            ->dispatch('availability-search-updated', $this->searchPayload())
+            ->assertDontSeeHtml('wire:name="extras"')
+            ->call('updateRateQuantity', $adultsRate->id, 2)
+            ->call('addSelections')
+            ->assertSeeHtml('wire:name="extras"')
+            ->assertSee('18.60')
+            ->assertDontSee('9.30');
     }
 
     public function test_options_component_reprices_its_selection_when_selections_change()
