@@ -203,9 +203,9 @@ class Laravel13DefaultsTest extends TestCase
         $this->assertTrue($extras->instance()->isExtraSelected($extra->id));
         $this->assertSame('20.00', $extras->instance()->extras->firstWhere('id', $customExtra->id)->price->format());
 
-        // Trigger a search update on Extras to exercise Extras::updateOnChange() reading session('resrv-search').
+        // The results component hands Extras its search with the 'availability-results-updated' event.
         $this->roundTripSession();
-        $extras->dispatch('availability-search-updated')->assertHasNoErrors();
+        $extras->dispatch('availability-results-updated', search: $results->get('data')->toArray())->assertHasNoErrors();
 
         $this->roundTripSession();
 
@@ -290,9 +290,9 @@ class Laravel13DefaultsTest extends TestCase
 
         $this->assertTrue($options->instance()->isOptionValueSelected($option->id, $optionValue->id));
 
-        // Exercise Options::updateOnChange() reading session('resrv-search').
+        // The results component hands Options its search with the 'availability-results-updated' event.
         $this->roundTripSession();
-        $options->dispatch('availability-search-updated')->assertHasNoErrors();
+        $options->dispatch('availability-results-updated', search: $results->get('data')->toArray())->assertHasNoErrors();
 
         $this->roundTripSession();
 

@@ -249,19 +249,17 @@ class Extras extends Component
         }
     }
 
-    #[On('extras-coupon-changed'), On('availability-search-updated')]
+    /** The checkout's coupon changed, and with it the reservation's extra prices. */
+    #[On('extras-coupon-changed')]
     public function updateOnChange(): void
     {
-        $this->data->reset();
-        $this->data->fill(app(BookingSession::class)->search());
-
         // Clear the cache
         unset($this->extras);
         unset($this->frontendExtras);
 
-        // Keep the last derived prices when the new search cannot be priced (see
-        // canPriceSelection()); the next real search re-prices them. A reservation prices from
-        // its own dates, so a coupon change on the checkout page always re-prices.
+        // A reservation prices from its own dates, so a coupon change on the checkout page always
+        // re-prices. Anywhere else, keep the last derived prices when the search cannot be priced
+        // (see canPriceSelection()).
         if (! $this->canPriceSelection()) {
             return;
         }
@@ -286,28 +284,40 @@ class Extras extends Component
     }
 
     /**
-     * The results component resolved the rate the current search will book. Re-price the list
-     * and the selection when it differs from the one in use; a search change already re-priced
-     * under the previous rate, so an unchanged rate is a no-op. Payload-less dispatches (failed
-     * searches, other results components) are ignored.
+     * The results component searched: it sends the search as it reconciled it for this entry and
+     * the rate that search will book. Price with those, not the search bar's copy in the session,
+     * which may still carry a rate the results dropped. Re-price the list and the selection when
+     * either changed. Dispatches without a search (lists, collections, multi-results, search bars)
+     * are ignored, and a search without a resolved rate keeps the last one.
      */
     #[On('availability-results-updated')]
-    public function updateEffectiveRate($rateId = null): void
+    public function updateEffectiveRate($rateId = null, $search = null): void
     {
-        if (isset($this->reservation) || $this->getMultiSelectionsFromSession() !== null) {
+        if (! is_array($search) || isset($this->reservation) || $this->getMultiSelectionsFromSession() !== null) {
             return;
         }
 
-        $rateId = is_numeric($rateId) ? (int) $rateId : null;
+        $current = [$this->data->toArray(), $this->effectiveRateId];
 
-        if ($rateId === null || $rateId === $this->effectiveRateId) {
-            return;
+        $this->data->reset();
+        $this->data->fill($search);
+
+        if (is_numeric($rateId)) {
+            $this->effectiveRateId = (int) $rateId;
         }
 
-        $this->effectiveRateId = $rateId;
+        if ([$this->data->toArray(), $this->effectiveRateId] == $current) {
+            return;
+        }
 
         unset($this->extras);
         unset($this->frontendExtras);
+
+        // Keep the last derived prices when the new search cannot be priced (see
+        // canPriceSelection()); the next real search re-prices them.
+        if (! $this->canPriceSelection()) {
+            return;
+        }
 
         if ($this->enabledExtras->extras->count() !== 0) {
             $this->repriceSelection();
