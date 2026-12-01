@@ -6,6 +6,7 @@ use Reach\StatamicResrv\Models\Entry;
 use Reach\StatamicResrv\Models\Extra;
 use Reach\StatamicResrv\Models\ExtraCategory;
 use Reach\StatamicResrv\Models\ExtraCondition;
+use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Tests\TestCase;
 
 class ExtraCpTest extends TestCase
@@ -370,6 +371,26 @@ class ExtraCpTest extends TestCase
             ],
         ]);
         $response->assertStatus(200);
+    }
+
+    public function test_can_create_a_rate_condition_and_refuses_unknown_or_missing_rates()
+    {
+        $extra = Extra::factory()->create();
+        $rates = Rate::factory()->count(2)->sequence(['slug' => 'full-day'], ['slug' => 'sunset'])->create();
+        $post = fn ($value) => $this->postJson(cp_route('resrv.extra.conditions', $extra->id), [
+            'conditions' => [['operation' => 'show', 'type' => 'rate', 'value' => $value]],
+        ]);
+
+        $post($rates->pluck('id')->all())->assertStatus(200);
+        $this->assertSame(
+            [['operation' => 'show', 'type' => 'rate', 'value' => $rates->pluck('id')->all()]],
+            ExtraCondition::find($extra->id)->conditions->all(),
+        );
+
+        $this->withExceptionHandling();
+        foreach ([[], [$rates->first()->id, 999], 'full-day', null] as $invalid) {
+            $post($invalid)->assertStatus(422)->assertJsonValidationErrors('conditions.0.value');
+        }
     }
 
     public function test_can_create_multiple_conditions()

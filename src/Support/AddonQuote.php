@@ -31,6 +31,9 @@ class AddonQuote
     /** The entry's price for each stay, looked up once for all the relative extras priced against it. */
     protected array $stayPrices = [];
 
+    /** @var array<int, Collection<int, ExtraCondition>> each extra's condition rows, by extra id */
+    private array $conditionRows = [];
+
     /**
      * @param  iterable<array|\ArrayAccess>  $stays  each with date_start, date_end, quantity and rate_id
      * @param  ?Collection  $customer  the checkout-form data a custom-priced extra multiplies by. Null leaves
@@ -55,13 +58,24 @@ class AddonQuote
         return new self($reservation->item_id, $reservation->isParent() ? $reservation->childs : [$reservation], $reservation->customerData);
     }
 
-    /** The entry's extras a customer can select, each priced for one unit; 'original_price' is its own price. */
+    /**
+     * The entry's extras a customer can select, each priced for one unit; 'original_price' is its own
+     * price. An extra its rate conditions hide on the rate of every stay is left out.
+     */
     public function extras(): Collection
     {
-        return $this->selectableExtras()->with('category')->get()->each(function (Extra $extra) {
-            $extra->original_price = $extra->price->format();
-            $extra->price = $this->unitPrice($extra)->format();
-        });
+        $extras = $this->selectableExtras()->with('category')->get();
+        $this->loadConditionRows($extras->modelKeys());
+
+        return $extras
+            ->filter(fn (Extra $extra) => $this->staysOffering($extra) !== [])
+            ->values()
+            ->each(function (Extra $extra) {
+                // Every condition row of the extra, which the Extras component evaluates.
+                $extra->setRelation('conditions', $this->conditionRows[$extra->id]);
+                $extra->original_price = $extra->price->format();
+                $extra->price = $this->unitPrice($extra)->format();
+            });
     }
 
     /** The entry's options a customer can pick, with their published values priced; 'original_price' is a value's own. */
@@ -90,12 +104,19 @@ class AddonQuote
 
         $extras = collect($extras);
         $bookable = $this->selectableExtras()->findMany($extras->pluck('id'))->keyBy('id');
+        $this->loadConditionRows($bookable->keys()->all());
 
         $extras = $extras->map(function (array $row) use ($bookable, &$blockers, $extrasTotal) {
             $extra = $bookable->get((int) ($row['id'] ?? 0));
 
             if (! $extra) {
                 $blockers[] = ['reason' => AddonBlocker::ExtraUnavailable, 'row' => $row, 'extra' => null];
+
+                return $row;
+            }
+
+            if ($this->staysOffering($extra) === []) {
+                $blockers[] = ['reason' => AddonBlocker::ExtraHiddenForRate, 'row' => $row, 'extra' => $extra];
 
                 return $row;
             }
@@ -185,17 +206,44 @@ class AddonQuote
             ->reject(fn (Option $option) => $selected->contains((int) $option->id));
     }
 
-    /** One unit of $extra for the stays. */
+    /** One unit of $extra for the stays that offer it (staysPricedFor()). */
     public function unitPrice(Extra $extra): PriceClass
     {
         // A fresh clone per stay: priceForDates() writes dynamic pricing back into the price.
-        return $this->sum(fn (array $stay) => Price::create((clone $extra)->priceForDates($this->pricingData($stay, $extra))));
+        return $this->sum(fn (array $stay) => Price::create((clone $extra)->priceForDates($this->pricingData($stay, $extra))), $this->staysPricedFor($extra));
     }
 
     /** The line $quantity units of $extra are charged: Extra::calculatePrice() clamps the line, not the unit. */
     public function lineTotal(Extra $extra, int $quantity): PriceClass
     {
-        return $this->sum(fn (array $stay) => (clone $extra)->calculatePrice($this->pricingData($stay, $extra), $quantity));
+        return $this->sum(fn (array $stay) => (clone $extra)->calculatePrice($this->pricingData($stay, $extra), $quantity), $this->staysPricedFor($extra));
+    }
+
+    /**
+     * The stays an extra is priced for: those that offer it, or every stay when none does, so an
+     * extra booked before a rate condition hid it keeps its price when the booking is re-priced.
+     * price() refuses such an extra and extras() leaves it out.
+     */
+    protected function staysPricedFor(Extra $extra): array
+    {
+        return $this->staysOffering($extra) ?: $this->stays;
+    }
+
+    /**
+     * The stays whose rate the extra's rate conditions don't hide it on. A cart of stays on several
+     * rates charges the extra only for these; with none, the extra can't be booked.
+     *
+     * @return list<array{date_start: mixed, date_end: mixed, quantity: mixed, rate_id: mixed}>
+     */
+    public function staysOffering(Extra $extra): array
+    {
+        $this->loadConditionRows([$extra->id]);
+        $rows = $this->conditionRows[$extra->id];
+
+        return array_values(array_filter(
+            $this->stays,
+            fn (array $stay) => $rows->doesntContain(fn (ExtraCondition $row) => $row->hidesForRate($stay['rate_id'])),
+        ));
     }
 
     public function valuePrice(OptionValue $value): PriceClass
@@ -271,8 +319,24 @@ class AddonQuote
         return $data;
     }
 
-    protected function sum(Closure $price): PriceClass
+    /** Load the condition rows of the extras not loaded yet, in one query. */
+    protected function loadConditionRows(array $extraIds): void
     {
-        return Price::create(0)->add(...array_map($price, $this->stays));
+        $missing = array_values(array_diff(array_map('intval', $extraIds), array_keys($this->conditionRows)));
+
+        if ($missing === []) {
+            return;
+        }
+
+        $rows = ExtraCondition::whereIn('extra_id', $missing)->get()->groupBy('extra_id');
+
+        foreach ($missing as $id) {
+            $this->conditionRows[$id] = $rows->get($id, collect());
+        }
+    }
+
+    protected function sum(Closure $price, ?array $stays = null): PriceClass
+    {
+        return Price::create(0)->add(...array_map($price, $stays ?? $this->stays));
     }
 }

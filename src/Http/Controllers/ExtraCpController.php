@@ -5,9 +5,11 @@ namespace Reach\StatamicResrv\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Reach\StatamicResrv\Models\Entry;
 use Reach\StatamicResrv\Models\Extra;
+use Reach\StatamicResrv\Models\Rate;
 
 class ExtraCpController extends Controller
 {
@@ -152,9 +154,25 @@ class ExtraCpController extends Controller
             'conditions.*.date_end' => 'required_if:conditions.*.type,reservation_dates',
             'conditions.*.time_start' => 'required_if:conditions.*.type,pickup_time|required_if:conditions.*.type,dropoff_time',
             'conditions.*.time_end' => 'required_if:conditions.*.type,pickup_time|required_if:conditions.*.type,dropoff_time',
-            'conditions.*.value' => 'required_if:conditions.*.type,extra_selected|required_if:conditions.*.type,extra_not_selected|required_if:conditions.*.type,reservation_duration|required_if:conditions.*.type,extra_in_category_selected|required_if:conditions.*.type,no_extra_in_category_selected',
+            'conditions.*.value' => 'required_if:conditions.*.type,extra_selected|required_if:conditions.*.type,extra_not_selected|required_if:conditions.*.type,reservation_duration|required_if:conditions.*.type,extra_in_category_selected|required_if:conditions.*.type,no_extra_in_category_selected|required_if:conditions.*.type,rate',
             'conditions.*.comparison' => 'required_if:conditions.*.type,reservation_duration',
         ]);
+
+        // A rate condition holds the ids of the rates it names.
+        $rateErrors = collect($data['conditions'] ?? [])
+            ->filter(fn (array $condition) => $condition['type'] === 'rate')
+            ->reject(function (array $condition) {
+                $ids = $condition['value'] ?? null;
+
+                return is_array($ids) && $ids !== [] && array_is_list($ids)
+                    && collect($ids)->every(fn ($id) => is_int($id) || (is_string($id) && ctype_digit($id)))
+                    && Rate::whereIn('id', $ids)->count() === count(array_unique(array_map('intval', $ids)));
+            })
+            ->mapWithKeys(fn ($condition, $index) => ["conditions.{$index}.value" => __('Choose one or more rates.')]);
+
+        if ($rateErrors->isNotEmpty()) {
+            throw ValidationException::withMessages($rateErrors->all());
+        }
 
         $extra = $this->extra->findOrFail($extra_id);
 

@@ -843,6 +843,7 @@ class ManualReservationCreator
             AddonBlocker::ExtraQuantityBelowOne => __('The extra quantity must be at least 1.'),
             AddonBlocker::ExtraNotMultiple, AddonBlocker::ExtraOverMaximum => $blocker['extra']->quantityError((int) $blocker['row']['quantity']),
             AddonBlocker::ExtraCustomPriceMissing => __('The extra ":name" could not be priced — check its custom-price field on the customer form.', ['name' => $blocker['extra']->name]),
+            AddonBlocker::ExtraHiddenForRate => __('The extra ":name" is not offered with this rate.', ['name' => $blocker['extra']->name]),
             AddonBlocker::OptionUnavailable => __('The selected option does not belong to this entry.'),
             AddonBlocker::OptionValueUnavailable => __('The selected option value is no longer available.'),
         };
@@ -889,6 +890,7 @@ class ManualReservationCreator
             'extra_not_selected' => __('Required unless :extra is selected.', ['extra' => $this->extraNames(collect([$value]))->first()]),
             'extra_in_category_selected' => __('Required because an extra from :category is selected.', ['category' => $this->categoryName($value)]),
             'no_extra_in_category_selected' => __('Required unless an extra from :category is selected.', ['category' => $this->categoryName($value)]),
+            'rate' => __('Required for this rate.'),
             default => null,
         };
     }

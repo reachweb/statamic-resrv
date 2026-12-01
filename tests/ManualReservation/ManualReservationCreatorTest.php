@@ -1054,6 +1054,36 @@ class ManualReservationCreatorTest extends TestCase
         ]));
     }
 
+    public function test_an_extra_its_rate_conditions_hide_on_the_rate_is_rejected()
+    {
+        $entry = $this->makeStatamicItemWithAvailability(available: 4);
+        $extra = $this->attachExtraTo($entry);
+        $otherRate = Rate::factory()->create(['collection' => Rate::forEntry($entry->id())->first()->collection, 'slug' => 'other']);
+        ExtraCondition::create([
+            'extra_id' => $extra->id,
+            'conditions' => [['operation' => 'show', 'type' => 'rate', 'value' => [$otherRate->id]]],
+        ]);
+
+        $this->expectException(ManualReservationException::class);
+        $this->expectExceptionMessage('is not offered with this rate');
+
+        $this->creator()->create($this->baseInput($entry, [
+            'extras' => [['id' => $extra->id, 'quantity' => 1]],
+        ]));
+    }
+
+    public function test_an_extra_required_on_the_rate_says_so()
+    {
+        $entry = $this->makeStatamicItemWithAvailability(available: 4);
+        $extra = $this->attachExtraTo($entry);
+        ExtraCondition::create([
+            'extra_id' => $extra->id,
+            'conditions' => [['operation' => 'required', 'type' => 'rate', 'value' => [Rate::forEntry($entry->id())->first()->id]]],
+        ]);
+
+        $this->assertSame([(int) $extra->id => __('Required for this rate.')], $this->creator()->requiredExtras($this->baseInput($entry))->all());
+    }
+
     public function test_an_extra_in_an_unpublished_category_is_rejected()
     {
         $entry = $this->makeStatamicItemWithAvailability(available: 4);

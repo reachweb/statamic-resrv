@@ -1105,6 +1105,7 @@ class Reservation extends Model
             AddonBlocker::ExtraQuantityBelowOne => __('validation.min.numeric', ['attribute' => 'quantity', 'min' => 1]),
             AddonBlocker::ExtraNotMultiple, AddonBlocker::ExtraOverMaximum => $blocker['extra']->quantityError((int) $blocker['row']['quantity']),
             AddonBlocker::ExtraCustomPriceMissing => __('The extra ":name" is not available for this reservation.', ['name' => $blocker['extra']->name]),
+            AddonBlocker::ExtraHiddenForRate => __('The extra ":name" is not available for this rate.', ['name' => $blocker['extra']->name]),
             AddonBlocker::OptionUnavailable => __('The selected option is not valid.'),
             AddonBlocker::OptionValueUnavailable => __('The selected option value is not valid.'),
         };
