@@ -50,6 +50,18 @@
                         <Field :label="__('Description')" :error="form.errors.description">
                             <Textarea v-model="form.description" />
                         </Field>
+                        <Field :label="__('Linked entry')" :instructions="__('An entry in any collection that this rate stands for, such as its page. Search results and reservations give you this entry on the visitor\'s site.')" :error="form.errors.linked_entry_id">
+                            <Combobox
+                                v-model="form.linked_entry_id"
+                                :options="linkableEntries"
+                                option-label="label"
+                                option-value="id"
+                                clearable
+                                ignore-filter
+                                :placeholder="__('Search entries')"
+                                @search="searchLinkableEntries"
+                            />
+                        </Field>
                     </div>
                 </Card>
             </Panel>
@@ -220,6 +232,9 @@ const { slugifyFrom, onSlugInput, reset: resetSlugify } = useSlugify();
 
 const collectionEntries = ref([]);
 const entriesLoaded = ref(false);
+const linkableEntries = ref([]);
+let linkableSearchTimer = null;
+let linkableSequence = 0;
 
 const form = useForm({
     collection: null,
@@ -229,6 +244,7 @@ const form = useForm({
     slug: '',
     description: '',
     translations: {},
+    linked_entry_id: null,
     pricing_type: 'independent',
     base_rate_id: null,
     additional_base_rate_ids: [],
@@ -373,6 +389,8 @@ function hydrateForm() {
         title: d.translations?.[site.handle]?.title ?? '',
         description: d.translations?.[site.handle]?.description ?? '',
     }]));
+    form.linked_entry_id = d.linked_entry_id ?? null;
+    loadLinkableEntries();
     form.pricing_type = d.pricing_type ?? 'independent';
     form.base_rate_id = d.base_rate_id ?? null;
     form.additional_base_rate_ids = (d.additional_base_rates ?? [])
@@ -426,6 +444,24 @@ function getCollectionEntries(collection) {
         .catch(() => {
             toast.error(__('Cannot retrieve entries'));
         });
+}
+
+// Entries in every collection, matched on the server; the linked one is always among them.
+function loadLinkableEntries(search = '') {
+    const sequence = ++linkableSequence;
+    axios.get(cp_url('resrv/rates/linkable-entries'), { params: { search, selected: form.linked_entry_id } })
+        .then((response) => {
+            if (sequence !== linkableSequence) return;
+            linkableEntries.value = response.data.map((entry) => ({ ...entry, label: entry.title + ' (' + entry.collection + ')' }));
+        })
+        .catch(() => {
+            toast.error(__('Cannot retrieve entries'));
+        });
+}
+
+function searchLinkableEntries(search) {
+    clearTimeout(linkableSearchTimer);
+    linkableSearchTimer = setTimeout(() => loadLinkableEntries(search), 300);
 }
 
 function selectAllEntries() {

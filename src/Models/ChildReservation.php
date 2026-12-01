@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Reach\StatamicResrv\Database\Factories\ChildReservationFactory;
 use Reach\StatamicResrv\Money\Price as PriceClass;
+use Statamic\Contracts\Entries\Entry as EntryContract;
 use Statamic\Facades\Site;
 
 class ChildReservation extends Model
@@ -58,6 +59,12 @@ class ChildReservation extends Model
         $site ??= $this->parent?->site ?? Site::default()->handle();
 
         return $this->rate?->titleFor($site) ?? 'Default';
+    }
+
+    /** The entry the rate is linked to, on the same site as getRateLabel(). */
+    public function getRateEntry(?string $site = null): ?EntryContract
+    {
+        return $this->rate?->linkedEntry($site ?? $this->parent?->site ?? Site::default()->handle());
     }
 
     public function getPropertyAttributeLabel(): string

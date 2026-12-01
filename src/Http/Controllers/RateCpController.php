@@ -18,6 +18,7 @@ use Reach\StatamicResrv\Enums\ReservationStatus;
 use Reach\StatamicResrv\Helpers\ResrvHelper;
 use Reach\StatamicResrv\Models\Entry;
 use Reach\StatamicResrv\Models\Rate;
+use Statamic\Facades\Entry as EntryFacade;
 use Statamic\Facades\Site;
 
 class RateCpController extends Controller
@@ -112,6 +113,7 @@ class RateCpController extends Controller
         $entries = Arr::pull($data, 'entries', []);
         $additionalBaseRateIds = Arr::pull($data, 'additional_base_rate_ids', []);
         $data['translations'] = $this->cleanTranslations($data['translations'] ?? null);
+        $data['linked_entry_id'] = $this->linkedEntryOrigin($data['linked_entry_id'] ?? null);
 
         $data['order'] = Rate::where('collection', $data['collection'])
             ->where('base_rate_id', $data['base_rate_id'] ?? null)
@@ -149,6 +151,10 @@ class RateCpController extends Controller
 
         if (array_key_exists('translations', $data)) {
             $data['translations'] = $this->cleanTranslations($data['translations']);
+        }
+
+        if (array_key_exists('linked_entry_id', $data)) {
+            $data['linked_entry_id'] = $this->linkedEntryOrigin($data['linked_entry_id']);
         }
 
         if (isset($data['slug']) && $data['slug'] !== $rate->slug) {
@@ -192,6 +198,43 @@ class RateCpController extends Controller
             ->all();
 
         return $clean === [] ? null : $clean;
+    }
+
+    /** A rate links to an entry's origin, which resolves to the entry on each site. */
+    protected function linkedEntryOrigin(?string $entryId): ?string
+    {
+        return $entryId ? EntryFacade::find($entryId)->root()->id() : null;
+    }
+
+    /**
+     * The entries a rate can link to: any collection, on any site, each listed once as its origin.
+     * Matches the title in `search`, and lists the `selected` entry first.
+     */
+    public function linkableEntries(Request $request): JsonResponse
+    {
+        $search = trim((string) $request->query('search', ''));
+        $selected = $request->query('selected') ? EntryFacade::find($request->query('selected')) : null;
+
+        $matches = EntryFacade::query()
+            ->when($search !== '', fn ($query) => $query->where('title', 'like', '%'.$search.'%'))
+            ->orderBy('title')
+            ->limit(50)
+            ->get();
+
+        $entries = collect([$selected])
+            ->merge($matches)
+            ->filter()
+            ->map(fn ($entry) => $entry->root())
+            ->unique(fn ($entry) => $entry->id())
+            ->take(20)
+            ->map(fn ($entry) => [
+                'id' => $entry->id(),
+                'title' => $entry->get('title') ?? $entry->slug(),
+                'collection' => $entry->collection()->title(),
+            ])
+            ->values();
+
+        return response()->json($entries);
     }
 
     public function destroy(Rate $rate): JsonResponse
@@ -283,6 +326,17 @@ class RateCpController extends Controller
             'translations.*' => ['array:title,description'],
             'translations.*.title' => ['nullable', 'string', 'max:255'],
             'translations.*.description' => ['nullable', 'string'],
+            // A Statamic entry in any collection that the rate stands for, such as its page.
+            'linked_entry_id' => [
+                'nullable',
+                'bail',
+                'string',
+                function ($attribute, $value, $fail) {
+                    if (! EntryFacade::find($value)) {
+                        $fail(__('The linked entry does not exist.'));
+                    }
+                },
+            ],
             'pricing_type' => [
                 'required',
                 Rule::in(['independent', 'relative']),

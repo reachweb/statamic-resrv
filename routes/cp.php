@@ -14,6 +14,7 @@ Route::namespace('\Reach\StatamicResrv\Http\Controllers')
         Route::get('/resrv/rates/collections', 'RateCpController@collections')->name('rate.collections');
         Route::get('/resrv/rates/entries/{collection}', 'RateCpController@entries')->name('rate.entries');
         Route::get('/resrv/rates/for-entry/{statamic_id}', 'RateCpController@forEntry')->name('rate.forEntry');
+        Route::get('/resrv/rates/linkable-entries', 'RateCpController@linkableEntries')->name('rate.linkableEntries');
         Route::post('/resrv/rate', 'RateCpController@store')->name('rate.store');
         Route::patch('/resrv/rate/order/{rate}', 'RateCpController@order')->name('rate.order');
         Route::patch('/resrv/rate/{rate}', 'RateCpController@update')->name('rate.update');

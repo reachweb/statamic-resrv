@@ -60,6 +60,9 @@ class Availability extends Model implements AvailabilityContract
     /** @var array<string, Collection> */
     private array $publishedRatesCache = [];
 
+    /** @var array<int, ?string> rate id => the id of its linked entry on the current site */
+    private array $linkedEntryIds = [];
+
     protected static function newFactory()
     {
         return AvailabilityFactory::new();
@@ -667,6 +670,8 @@ class Availability extends Model implements AvailabilityContract
             return null;
         }
 
+        $rate ??= $effectiveRateId ? $this->getRate((int) $effectiveRateId) : null;
+
         return collect([
             'price' => $prices['reservationPrice']->format(),
             'original_price' => $prices['originalPrice']?->format(),
@@ -674,7 +679,20 @@ class Availability extends Model implements AvailabilityContract
             'rate_id' => $effectiveRateId,
             'rateLabel' => $rate?->titleFor(),
             'cancellation_policy' => $this->resolveCancellationPolicyData($rate, $effectiveRateId),
+            'linked_entry_id' => $this->linkedEntryId($rate),
         ]);
+    }
+
+    /** The id of the entry $rate is linked to, on the current site (Rate::linkedEntry()). */
+    protected function linkedEntryId(?Rate $rate): ?string
+    {
+        if (! $rate?->linked_entry_id) {
+            return null;
+        }
+
+        return array_key_exists($rate->id, $this->linkedEntryIds)
+            ? $this->linkedEntryIds[$rate->id]
+            : $this->linkedEntryIds[$rate->id] = $rate->linkedEntry()?->id();
     }
 
     /**

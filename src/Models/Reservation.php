@@ -212,6 +212,19 @@ class Reservation extends Model
     }
 
     /**
+     * The entry the rate is linked to (Rate::linkedEntry()), on the same site as getRateLabel(). Null
+     * for a cart, whose stays each have their own rate: ask each stay in childs.
+     */
+    public function getRateEntry(?string $site = null): ?EntryContract
+    {
+        if ($this->isParent()) {
+            return null;
+        }
+
+        return $this->rate?->linkedEntry($site ?? $this->site ?? Site::default()->handle());
+    }
+
+    /**
      * The cancellation terms this reservation was booked under. Prefers the snapshot taken at
      * creation time (immune to later rate or config edits); reservations created before the
      * snapshot existed fall back to the live rate, then to the strictest policy across a

@@ -16,6 +16,8 @@ use Reach\StatamicResrv\Enums\CancellationPolicy;
 use Reach\StatamicResrv\Facades\Price;
 use Reach\StatamicResrv\Money\Price as PriceClass;
 use Reach\StatamicResrv\Scopes\OrderScope;
+use Statamic\Contracts\Entries\Entry as EntryContract;
+use Statamic\Facades\Entry as EntryFacade;
 use Statamic\Facades\Site;
 
 class Rate extends Model
@@ -54,6 +56,7 @@ class Rate extends Model
         'slug',
         'description',
         'translations',
+        'linked_entry_id',
         'pricing_type',
         'base_rate_id',
         'modifier_type',
@@ -287,6 +290,18 @@ class Rate extends Model
         $value = $this->translations[$site ?? Site::current()->handle()][$field] ?? null;
 
         return filled($value) ? $value : null;
+    }
+
+    /**
+     * The Statamic entry this rate is linked to, in any collection, on $site (the current site when
+     * null), or its origin when it has no localization there. Null without a link or once the entry
+     * is deleted.
+     */
+    public function linkedEntry(?string $site = null): ?EntryContract
+    {
+        $entry = $this->linked_entry_id ? EntryFacade::find($this->linked_entry_id) : null;
+
+        return $entry?->in($site ?? Site::current()->handle()) ?? $entry;
     }
 
     public function appliesToEntry(string $statamicId): bool
