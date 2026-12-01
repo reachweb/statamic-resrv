@@ -10,7 +10,6 @@ use Livewire\Attributes\Session;
 use Livewire\Component;
 use Reach\StatamicResrv\Exceptions\AvailabilityException;
 use Reach\StatamicResrv\Facades\Price;
-use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledExtras;
 use Reach\StatamicResrv\Livewire\Forms\EnabledOptions;
@@ -49,10 +48,10 @@ class AvailabilityMultiResults extends Component
     #[Locked]
     public $showOptions = false;
 
-    #[SessionForm('resrv-extras')]
+    /** The Extras child's selection, for the price summary; the child owns it. */
     public EnabledExtras $enabledExtras;
 
-    #[SessionForm('resrv-options')]
+    /** The Options child's selection, for the price summary; the child owns it. */
     public EnabledOptions $enabledOptions;
 
     /**
@@ -85,6 +84,8 @@ class AvailabilityMultiResults extends Component
         $this->entryId = $this->getDefaultSiteEntry($entry)->id();
         $this->availability = collect();
 
+        $session = app(BookingSession::class);
+
         // Session-backed selections/extras/options are scoped to the entry
         // that owns the cart. Wipe stale add-on state when the persisted cart
         // belongs to a *different* entry, or to none at all (because the
@@ -92,27 +93,20 @@ class AvailabilityMultiResults extends Component
         // — checkout() intentionally leaves resrv-extras/resrv-options behind
         // so the Checkout component can copy them onto the reservation, and
         // we are the ones cleaning them up on the next multi-results visit).
+        // No Extras/Options child renders without a cart to do it.
         $cartOwner = session(self::CART_OWNER_SESSION_KEY);
         if ($cartOwner !== $this->entryId) {
             $this->selections = [];
-            $this->enabledExtras->extras = collect();
-            $this->enabledOptions->options = collect();
+            $session->forgetAddons();
             if ($cartOwner !== null) {
                 session()->forget(self::CART_OWNER_SESSION_KEY);
             }
         }
 
-        // Form object Collection properties are typed and uninitialized when
-        // the Session attribute didn't restore them (e.g., a fresh visit with
-        // an empty session). Backfill them so downstream code can iterate safely.
-        if (! isset($this->enabledExtras->extras)) {
-            $this->enabledExtras->extras = collect();
-        }
-        if (! isset($this->enabledOptions->options)) {
-            $this->enabledOptions->options = collect();
-        }
+        $this->enabledExtras->extras = collect($session->extras($this->entryId));
+        $this->enabledOptions->options = collect($session->options($this->entryId));
 
-        if ($search = app(BookingSession::class)->search()) {
+        if ($search = $session->search()) {
             $this->availabilitySearchChanged($search);
         }
 
@@ -236,6 +230,7 @@ class AvailabilityMultiResults extends Component
 
         if (empty($this->selections)) {
             $this->forgetCartOwner();
+            app(BookingSession::class)->forgetAddons();
         }
 
         $this->recalculateAddonPricing();
@@ -246,6 +241,7 @@ class AvailabilityMultiResults extends Component
     {
         $this->selections = [];
         $this->forgetCartOwner();
+        app(BookingSession::class)->forgetAddons();
         $this->recalculateAddonPricing();
         $this->dispatch('multi-selections-updated');
     }

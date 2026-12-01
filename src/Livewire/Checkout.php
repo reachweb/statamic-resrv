@@ -152,13 +152,13 @@ class Checkout extends Component
 
     /**
      * Re-price the session-carried extras/options against the actual reservation before
-     * anything consumes them. Several components persist the shared 'resrv-extras' /
-     * 'resrv-options' session keys on every Livewire dehydrate, so the stored prices can
-     * be a stale snapshot (e.g. extras priced at a previous search quantity after a
-     * multi-cart selection changed it) — trusting them makes validateTotal() throw
-     * ReservationDriftException on mount with no way for the customer to recover.
-     * A selection the entry can't book is left as it is, so that validation reports it
-     * rather than the selection silently un-booking itself.
+     * anything consumes them. The Extras and Options components priced the selection for the
+     * page it was made on, which need not be the booking: a rate card booked from the
+     * all-rates listing, a customised results view without the resolved rate, a cart changed
+     * since. Trusting those amounts makes validateTotal() throw ReservationDriftException on
+     * mount with no way for the customer to recover. A selection the entry can't book is left
+     * as it is, so that validation reports it rather than the selection silently un-booking
+     * itself.
      */
     protected function repriceEnabledAddons(): void
     {

@@ -3,6 +3,7 @@
 namespace Reach\StatamicResrv\Support;
 
 use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Session;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Statamic\Facades\Entry;
@@ -56,10 +57,25 @@ final class BookingSession
         return $this->addons(self::EXTRAS, 'extras', $entryId);
     }
 
+    public function putExtras(string $entryId, Collection $extras): void
+    {
+        Session::put(self::EXTRAS, ['entry' => $this->owner($entryId), 'extras' => $extras->toArray()]);
+    }
+
     /** The selected options, keyed by option id; [] when another entry owns the selection. */
     public function options(string $entryId): array
     {
         return $this->addons(self::OPTIONS, 'options', $entryId);
+    }
+
+    public function putOptions(string $entryId, Collection $options): void
+    {
+        Session::put(self::OPTIONS, ['entry' => $this->owner($entryId), 'options' => $options->toArray()]);
+    }
+
+    public function forgetAddons(): void
+    {
+        Session::forget([self::EXTRAS, self::OPTIONS]);
     }
 
     /** The multi-results cart's selections; [] unless $entryId owns the cart. */

@@ -362,8 +362,8 @@ class AvailabilityMultiResultsUnitsPerAddonTest extends TestCase
     }
 
     /**
-     * With the extras step disabled, Checkout consumes the resrv-extras the cart left in session
-     * (already aggregated to 1050 by the cart) and must reach the same 1750 total.
+     * With the extras step disabled, Checkout consumes the resrv-extras the Extras child left in
+     * session (already aggregated to 1050 across the cart) and must reach the same 1750 total.
      */
     public function test_checkout_without_extras_step_consumes_the_cart_extras_priced_with_units_per_addon()
     {
@@ -372,9 +372,12 @@ class AvailabilityMultiResultsUnitsPerAddonTest extends TestCase
 
         [$entry, $double, $single, $portTaxes] = $this->createCabinEntry();
 
-        $this->buildPartyOfThreeCart($entry, $double, $single)
-            ->dispatch('extras-updated', $this->portTaxesCartPayload($portTaxes))
-            ->call('checkout')
+        $cart = $this->buildPartyOfThreeCart($entry, $double, $single);
+
+        Livewire::test(Extras::class, ['entryId' => $entry->id(), 'useMultiSelections' => true])
+            ->call('toggleExtra', $portTaxes->id);
+
+        $cart->call('checkout')
             ->assertHasNoErrors('availability');
 
         $this->assertEquals('1050.00', collect(session('resrv-extras')['extras'])->first()['price']);

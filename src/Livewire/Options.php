@@ -8,7 +8,6 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Reactive;
 use Livewire\Component;
-use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledOptions;
 use Reach\StatamicResrv\Livewire\Traits\HandlesOptionsQueries;
@@ -24,7 +23,6 @@ class Options extends Component
 
     public string $view = 'options';
 
-    #[SessionForm('resrv-options')]
     public EnabledOptions $enabledOptions;
 
     #[Locked]
@@ -72,15 +70,20 @@ class Options extends Component
         $this->enabledOptions->options = collect(app(BookingSession::class)->options($this->addonOwner()));
 
         if ($this->enabledOptions->options->isNotEmpty()) {
-            // Several components persist this shared session key on every Livewire
-            // dehydrate, so the stored prices can be a stale snapshot (e.g. computed
-            // for a previous search or cart state). Keep the selection but re-derive
-            // the prices for the current context before broadcasting them.
+            // The stored prices belong to the page the selection was made on (another search,
+            // a cart, or a reservation). Keep the selection but re-derive the prices for the
+            // current context before broadcasting them.
             if ($this->canPriceSelection()) {
                 $this->enabledOptions->options = $this->addonQuote()->price([], $this->enabledOptions->options)['options'];
             }
             $this->dispatchOptionsUpdated();
         }
+    }
+
+    /** Options owns the selection: it saves it for its entry after every request. */
+    public function dehydrate(): void
+    {
+        app(BookingSession::class)->putOptions($this->addonOwner(), $this->enabledOptions->options);
     }
 
     #[Computed]
@@ -244,6 +247,8 @@ class Options extends Component
         // The cart's selections changed, so any aggregated option prices computed
         // from them are now stale. Force a recompute on next render.
         unset($this->options);
+
+        $this->repriceSelection();
     }
 
     public function render()

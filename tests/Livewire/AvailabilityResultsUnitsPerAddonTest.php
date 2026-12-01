@@ -19,6 +19,7 @@ use Reach\StatamicResrv\Models\Option;
 use Reach\StatamicResrv\Models\OptionValue;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\TestCase;
 use Statamic\Entries\Entry;
@@ -646,8 +647,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     /**
      * The reviewer's scenario end to end: add-ons picked next to the results (rates disabled,
      * quantity 2) are carried into a checkout without an extras step. The reservation books the
-     * 'single' rate, so the server re-prices port taxes at 27.50 and the value at 30.00; the
-     * session must already hold those amounts or step 1 fails as price drift.
+     * 'single' rate, so the server prices port taxes at 27.50 and the value at 30.00, which the
+     * children already saved.
      */
     public function test_checkout_without_extras_step_accepts_add_ons_picked_next_to_the_results()
     {
@@ -662,9 +663,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $this->optionsChild($results, ['effectiveRateId' => $this->single->id])
             ->call('selectOption', $option->id, $value->id);
 
-        // In the browser the children's events reach the results component; replay them so its
-        // session-backed selection (the one the checkout reads) carries the children's prices.
-        // Both payloads are read up front: every results request rewrites both session keys.
+        // In the browser the children's events reach the results component, which shows the
+        // selection in its price summary; the checkout reads the one the children saved.
         $extrasPayload = session('resrv-extras')['extras'];
         $optionsPayload = session('resrv-options')['options'];
 
@@ -705,6 +705,56 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         ]);
     }
 
+    /**
+     * A results page without a bookable result renders no Extras or Options child, so nothing
+     * there may touch the visitor's selection: the checkout without an extras step still books
+     * it, re-priced for the reservation.
+     */
+    public function test_a_results_page_without_a_bookable_result_keeps_the_selection_for_the_checkout()
+    {
+        Blueprint::setDirectory(__DIR__.'/../../resources/blueprints');
+        $this->createCheckoutEntry();
+        [$option, $value] = $this->createFixedOption();
+
+        $results = $this->search($this->searchPayload());
+
+        // Picked before the results resolved the rate, so priced per berth.
+        $this->extrasChild($results)->call('toggleExtra', $this->portTaxes->id);
+        $this->optionsChild($results)->call('selectOption', $option->id, $value->id);
+
+        $this->assertEquals('55.00', app(BookingSession::class)->extras($this->entry->id())[$this->portTaxes->id]['price']);
+        $this->assertEquals('60.00', app(BookingSession::class)->options($this->entry->id())[$option->id]['price']);
+
+        // A search bar saves dates the cabin has no availability for (its rows end at today+3).
+        session(['resrv-search' => [
+            'dates' => [
+                'date_start' => $this->date->copy()->addDays(10)->toISOString(),
+                'date_end' => $this->date->copy()->addDays(12)->toISOString(),
+            ],
+            'quantity' => 2,
+            'rate' => null,
+        ]]);
+
+        Livewire::test(AvailabilityResults::class, ['entry' => $this->entry->id(), 'showExtras' => true, 'showOptions' => true])
+            ->assertDontSeeHtml('wire:name="extras"')
+            ->assertDontSeeHtml('wire:name="options"');
+
+        $this->assertArrayHasKey($this->portTaxes->id, app(BookingSession::class)->extras($this->entry->id()));
+        $this->assertArrayHasKey($option->id, app(BookingSession::class)->options($this->entry->id()));
+
+        // Back on the bookable search, the visitor books.
+        $results->call('checkout')->assertHasNoErrors('availability');
+
+        $reservation = Reservation::where('item_id', $this->entry->id())->firstOrFail();
+
+        Livewire::test(Checkout::class, ['enableExtrasStep' => false])
+            ->assertHasNoErrors(['reservation', 'extras', 'options'])
+            ->assertSet('step', 2);
+
+        $this->assertEquals('457.50', $reservation->fresh()->total->format());
+        $this->assertBookedAddons($reservation, $option, $value);
+    }
+
     // --- Restored selections ---
 
     /**
@@ -725,8 +775,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('55.00', $extrasPayload[$this->portTaxes->id]['price']);
 
-        // The results component holds the selection (replayed here as the browser would) and
-        // keeps persisting it to the session across the two rate switches.
+        // The results component shows the selection (replayed here as the browser would); the
+        // session keeps the child's prices across the two rate switches.
         $results->dispatch('extras-updated', $extrasPayload)
             ->dispatch('availability-search-updated', $this->searchPayload(rate: 'any'))
             ->dispatch('availability-search-updated', $this->searchPayload(rate: $this->single->id))
@@ -739,9 +789,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('27.50', $this->portTaxesPrice($extras));
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
-        // The child is the last writer here. In the page the results component rewrites the key
-        // with its own copy until the broadcast lands one round trip later; checkout() re-prices
-        // regardless (see the rate-card test).
+        // The child saves the prices it re-derived.
         $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
 
         // Mounted with the rate it prices under, the results event has nothing left to correct.
@@ -775,7 +823,6 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('30.00', $this->valuePrice($options, $option, $value));
         $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
-        // Last writer here; in the page the parent's copy wins until the broadcast lands.
         $this->assertEquals('30.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
 
         $this->relayResults($results, $options)
@@ -878,8 +925,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     /**
      * Add-ons picked under the 'double' rate, then "Any rate" and the 'single' rate card's book
      * button. checkoutRate() books straight from the all-rates listing, where no child is
-     * rendered to re-price the selection, so the results component re-prices it under the rate
-     * being booked before the checkout reads it from the session.
+     * rendered to re-price the selection, so the session still holds the 'double' prices; the
+     * checkout re-prices them under the rate being booked.
      */
     public function test_rate_card_checkout_reprices_the_selected_add_ons_under_the_booked_rate()
     {
@@ -916,9 +963,6 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->call('checkoutRate', (string) $this->single->id)
             ->assertHasNoErrors('availability');
 
-        $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
-        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
-
         $reservation = Reservation::where('item_id', $this->entry->id())->firstOrFail();
 
         $this->assertEquals($this->single->id, $reservation->rate_id);
@@ -929,12 +973,13 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->assertSet('step', 2);
 
         $this->assertEquals('457.50', $reservation->fresh()->total->format());
+        $this->assertBookedAddons($reservation, $option, $value);
     }
 
     /**
-     * checkout() re-prices whatever selection it holds, so stored amounts that do not belong to
-     * the booking (planted here as if priced per berth) are corrected before the reservation is
-     * created and the session is handed to the checkout.
+     * The checkout re-prices whatever selection the session holds, so stored amounts that do not
+     * belong to the booking (planted here as if priced per berth) are corrected before the
+     * reservation's add-on lines are written.
      */
     public function test_checkout_reprices_a_stale_selection_before_booking()
     {
@@ -942,24 +987,44 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $this->createCheckoutEntry();
         [$option, $value] = $this->createFixedOption();
 
-        $this->search($this->searchPayload())
-            ->dispatch('extras-updated', [
+        session([
+            'resrv-extras' => ['entry' => $this->entry->id(), 'extras' => [
                 $this->portTaxes->id => ['id' => $this->portTaxes->id, 'price' => '55.00', 'name' => 'Port taxes', 'quantity' => 1],
-            ])
-            ->dispatch('options-updated', [
+            ]],
+            'resrv-options' => ['entry' => $this->entry->id(), 'options' => [
                 $option->id => ['id' => $option->id, 'value' => $value->id, 'price' => '60.00', 'optionName' => $option->name, 'valueName' => $value->name],
-            ])
+            ]],
+        ]);
+
+        $this->search($this->searchPayload())
             ->call('checkout')
             ->assertHasNoErrors('availability');
 
-        $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
-        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
+        $reservation = Reservation::where('item_id', $this->entry->id())->firstOrFail();
 
         Livewire::test(Checkout::class, ['enableExtrasStep' => false])
             ->assertHasNoErrors(['reservation', 'extras', 'options'])
             ->assertSet('step', 2);
 
-        $this->assertEquals('457.50', Reservation::where('item_id', $this->entry->id())->firstOrFail()->total->format());
+        $this->assertEquals('457.50', $reservation->fresh()->total->format());
+        $this->assertBookedAddons($reservation, $option, $value);
+    }
+
+    /** Port taxes at 27.50 and the fixed option value at 30.00: the 'single' rate's prices at quantity 2. */
+    protected function assertBookedAddons(Reservation $reservation, Option $option, OptionValue $value): void
+    {
+        $this->assertDatabaseHas('resrv_reservation_extra', [
+            'reservation_id' => $reservation->id,
+            'extra_id' => $this->portTaxes->id,
+            'quantity' => 1,
+            'price' => '27.50',
+        ]);
+        $this->assertDatabaseHas('resrv_reservation_option', [
+            'reservation_id' => $reservation->id,
+            'option_id' => $option->id,
+            'value' => $value->id,
+        ]);
+        $this->assertEquals('57.50', $reservation->fresh()->extraCharges()->format());
     }
 
     /**

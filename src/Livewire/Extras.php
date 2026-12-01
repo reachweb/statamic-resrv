@@ -8,7 +8,6 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Reactive;
 use Livewire\Component;
-use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledExtras;
 use Reach\StatamicResrv\Livewire\Traits\HandlesExtrasQueries;
@@ -24,7 +23,6 @@ class Extras extends Component
 
     public string $view = 'extras';
 
-    #[SessionForm('resrv-extras')]
     public EnabledExtras $enabledExtras;
 
     #[Locked]
@@ -80,10 +78,9 @@ class Extras extends Component
         $this->enabledExtras->extras = collect(app(BookingSession::class)->extras($this->addonOwner()));
 
         if ($this->enabledExtras->extras->isNotEmpty()) {
-            // Several components persist this shared session key on every Livewire
-            // dehydrate, so the stored prices can be a stale snapshot (e.g. computed
-            // for a previous search or cart state). Keep the selection but re-derive
-            // the prices for the current context before broadcasting them.
+            // The stored prices belong to the page the selection was made on (another search,
+            // a cart, or a reservation). Keep the selection but re-derive the prices for the
+            // current context before broadcasting them.
             if ($this->canPriceSelection()) {
                 $this->repriceSelection();
             }
@@ -91,6 +88,12 @@ class Extras extends Component
         }
 
         $this->updateExtraConditions();
+    }
+
+    /** Extras owns the selection: it saves it for its entry after every request. */
+    public function dehydrate(): void
+    {
+        app(BookingSession::class)->putExtras($this->addonOwner(), $this->enabledExtras->extras);
     }
 
     #[Computed]
