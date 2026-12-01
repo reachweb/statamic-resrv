@@ -15,6 +15,7 @@ use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Rate;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Statamic\Entries\EntryCollection;
 use Statamic\Extensions\Pagination\LengthAwarePaginator;
@@ -93,8 +94,8 @@ class AvailabilityCollection extends Component
 
         $this->availability = collect();
 
-        if (session()->has('resrv-search')) {
-            $this->availabilitySearchChanged(session('resrv-search'));
+        if ($search = app(BookingSession::class)->search()) {
+            $this->availabilitySearchChanged($search);
         }
 
         $this->runHooks('init');

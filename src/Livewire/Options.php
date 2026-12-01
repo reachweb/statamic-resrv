@@ -15,6 +15,7 @@ use Reach\StatamicResrv\Livewire\Traits\HandlesOptionsQueries;
 use Reach\StatamicResrv\Livewire\Traits\HandlesStatamicQueries;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 
 class Options extends Component
 {
@@ -68,8 +69,9 @@ class Options extends Component
             throw new \Exception('Entry ID is required when reservation is not provided');
         }
 
-        if (session()->has('resrv-options')) {
-            $this->enabledOptions->fill(session('resrv-options'));
+        $this->enabledOptions->options = collect(app(BookingSession::class)->options($this->addonOwner()));
+
+        if ($this->enabledOptions->options->isNotEmpty()) {
             // Several components persist this shared session key on every Livewire
             // dehydrate, so the stored prices can be a stale snapshot (e.g. computed
             // for a previous search or cart state). Keep the selection but re-derive
@@ -78,8 +80,6 @@ class Options extends Component
                 $this->enabledOptions->options = $this->addonQuote()->price([], $this->enabledOptions->options)['options'];
             }
             $this->dispatchOptionsUpdated();
-        } else {
-            $this->enabledOptions->options = collect();
         }
     }
 
@@ -147,10 +147,7 @@ class Options extends Component
     public function updateOnChange(): void
     {
         $this->data->reset();
-
-        if (session()->has('resrv-search')) {
-            $this->data->fill(session('resrv-search'));
-        }
+        $this->data->fill(app(BookingSession::class)->search());
 
         // Clear the cache
         unset($this->options);
@@ -214,6 +211,12 @@ class Options extends Component
         // A row the entry can't book keeps its price: the checkout rejects it.
         $this->enabledOptions->options = $this->addonQuote()->price([], $this->enabledOptions->options)['options'];
         $this->dispatchOptionsUpdated();
+    }
+
+    /** The entry the selection belongs to: the reservation's on the checkout page, else the results page's. */
+    protected function addonOwner(): string
+    {
+        return $this->reservation->item_id ?? $this->entryId;
     }
 
     /** Prices for the reservation, else the multi-results cart, else the search. */

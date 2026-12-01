@@ -8,6 +8,7 @@ use Reach\StatamicResrv\Http\Payment\PaymentGatewayManager;
 use Reach\StatamicResrv\Http\Payment\PaymentInterface;
 use Reach\StatamicResrv\Http\Payment\PendingPayment;
 use Reach\StatamicResrv\Models\Reservation;
+use Reach\StatamicResrv\Support\BookingSession;
 use Statamic\Tags\Tags;
 
 class ResrvCheckoutRedirect extends Tags
@@ -31,7 +32,7 @@ class ResrvCheckoutRedirect extends Tags
             return $this->makeResponse('failed', __('Payment failed'), __('Your payment was not successful. Please contact us or try again.'));
         }
 
-        session()->forget('resrv-search');
+        app(BookingSession::class)->forgetSearch();
         PendingPayment::endCheckout();
 
         if ($redirectData['status'] === true) {

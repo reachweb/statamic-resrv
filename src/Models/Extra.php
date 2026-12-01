@@ -11,6 +11,7 @@ use Reach\StatamicResrv\Enums\AddonBlocker;
 use Reach\StatamicResrv\Facades\Price;
 use Reach\StatamicResrv\Money\Price as PriceClass;
 use Reach\StatamicResrv\Scopes\OrderScope;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Traits\HandlesAvailabilityDates;
 use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Reach\StatamicResrv\Traits\HandlesOrdering;
@@ -300,7 +301,7 @@ class Extra extends Model
                 $customer = $reservation['customer'];
             } else {
                 // This part handles the case when the extra is loaded before checkout
-                $customer = data_get(session('resrv-search'), 'customer');
+                $customer = app(BookingSession::class)->search()['customer'] ?? null;
 
                 if (is_array($customer) && array_key_exists($this->custom, $customer)) {
                     return $customer[$this->custom];

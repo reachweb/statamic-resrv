@@ -14,6 +14,7 @@ use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledExtras;
 use Reach\StatamicResrv\Livewire\Forms\EnabledOptions;
 use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Statamic\Entries\Entry;
 use Statamic\Support\Traits\Hookable;
@@ -79,8 +80,8 @@ class AvailabilityResults extends Component
         $this->availability = collect();
         $this->enabledExtras->extras = collect();
         $this->enabledOptions->options = collect();
-        if (session()->has('resrv-search')) {
-            $this->availabilitySearchChanged(session('resrv-search'));
+        if ($search = app(BookingSession::class)->search()) {
+            $this->availabilitySearchChanged($search);
         }
 
         $this->runHooks('init');

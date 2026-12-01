@@ -15,6 +15,7 @@ use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledExtras;
 use Reach\StatamicResrv\Livewire\Forms\EnabledOptions;
 use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Statamic\Entries\Entry;
 use Statamic\Support\Traits\Hookable;
@@ -78,7 +79,7 @@ class AvailabilityMultiResults extends Component
      * and so child components (Extras, Options) can scope their use of
      * multi-cart selections to the entry that actually owns the cart.
      */
-    public const CART_OWNER_SESSION_KEY = 'resrv-multi-cart-entry';
+    public const CART_OWNER_SESSION_KEY = BookingSession::CART_OWNER;
 
     public function mount(string $entry): void
     {
@@ -112,8 +113,8 @@ class AvailabilityMultiResults extends Component
             $this->enabledOptions->options = collect();
         }
 
-        if (session()->has('resrv-search')) {
-            $this->availabilitySearchChanged(session('resrv-search'));
+        if ($search = app(BookingSession::class)->search()) {
+            $this->availabilitySearchChanged($search);
         }
 
         $this->runHooks('init');

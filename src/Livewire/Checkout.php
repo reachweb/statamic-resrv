@@ -31,6 +31,7 @@ use Reach\StatamicResrv\Models\Extra;
 use Reach\StatamicResrv\Models\Option;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 
 class Checkout extends Component
 {
@@ -134,22 +135,15 @@ class Checkout extends Component
 
     public function initializeExtrasAndOptions(): void
     {
-        // When extras step is disabled, load from session if available
-        if ($this->enableExtrasStep === false) {
-            if (session()->has('resrv-extras')) {
-                $this->enabledExtras->fill(session('resrv-extras'));
-            } else {
-                $this->enabledExtras->extras = collect();
-            }
-            if (session()->has('resrv-options')) {
-                $this->enabledOptions->fill(session('resrv-options'));
-            } else {
-                $this->enabledOptions->options = collect();
-            }
+        // When extras step is disabled, book the selection made next to the results. A reservation
+        // that failed to load has no entry to read it for, and shows an error instead.
+        if ($this->enableExtrasStep === false && ! $this->reservationError) {
+            $session = app(BookingSession::class);
 
-            if (! $this->reservationError) {
-                $this->repriceEnabledAddons();
-            }
+            $this->enabledExtras->extras = collect($session->extras($this->reservation->item_id));
+            $this->enabledOptions->options = collect($session->options($this->reservation->item_id));
+
+            $this->repriceEnabledAddons();
         } else {
             $this->enabledExtras->extras = collect();
             $this->enabledOptions->options = collect();

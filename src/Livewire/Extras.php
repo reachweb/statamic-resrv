@@ -15,6 +15,7 @@ use Reach\StatamicResrv\Livewire\Traits\HandlesExtrasQueries;
 use Reach\StatamicResrv\Livewire\Traits\HandlesStatamicQueries;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 
 class Extras extends Component
 {
@@ -76,8 +77,9 @@ class Extras extends Component
             'required' => collect(),
         ]);
 
-        if (session()->has('resrv-extras')) {
-            $this->enabledExtras->fill(session('resrv-extras'));
+        $this->enabledExtras->extras = collect(app(BookingSession::class)->extras($this->addonOwner()));
+
+        if ($this->enabledExtras->extras->isNotEmpty()) {
             // Several components persist this shared session key on every Livewire
             // dehydrate, so the stored prices can be a stale snapshot (e.g. computed
             // for a previous search or cart state). Keep the selection but re-derive
@@ -86,8 +88,6 @@ class Extras extends Component
                 $this->repriceSelection();
             }
             $this->dispatchExtrasUpdated();
-        } else {
-            $this->enabledExtras->extras = collect();
         }
 
         $this->updateExtraConditions();
@@ -253,10 +253,7 @@ class Extras extends Component
     public function updateOnChange(): void
     {
         $this->data->reset();
-
-        if (session()->has('resrv-search')) {
-            $this->data->fill(session('resrv-search'));
-        }
+        $this->data->fill(app(BookingSession::class)->search());
 
         // Clear the cache
         unset($this->extras);
@@ -316,6 +313,12 @@ class Extras extends Component
             $this->repriceSelection();
             $this->dispatchExtrasUpdated();
         }
+    }
+
+    /** The entry the selection belongs to: the reservation's on the checkout page, else the results page's. */
+    protected function addonOwner(): string
+    {
+        return $this->reservation->item_id ?? $this->entryId;
     }
 
     /** Prices for the reservation, else the multi-results cart, else the search. */

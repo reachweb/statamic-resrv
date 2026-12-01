@@ -1,0 +1,101 @@
+<?php
+
+namespace Reach\StatamicResrv\Support;
+
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Support\Facades\Session;
+use Statamic\Facades\Entry;
+use Statamic\Facades\Site;
+
+/**
+ * The frontend booking state Resrv keeps in the visitor's session. Every read of these keys goes
+ * through this class, so it is the one place that knows their shapes, including the form objects
+ * Livewire's #[Session] stored in v6.6.0 and earlier.
+ */
+final class BookingSession
+{
+    public const SEARCH = 'resrv-search';
+
+    public const EXTRAS = 'resrv-extras';
+
+    public const OPTIONS = 'resrv-options';
+
+    public const CART = 'resrv-multi-selections';
+
+    public const CART_OWNER = 'resrv-multi-cart-entry';
+
+    /**
+     * The visitor's last search: ['dates' => [...], 'quantity' => int, 'rate' => ..., 'customer' => [...]],
+     * or [] when there is none.
+     */
+    public function search(): array
+    {
+        $search = Session::get(self::SEARCH);
+
+        if ($search instanceof Arrayable) {
+            return $search->toArray();
+        }
+
+        return is_array($search) ? $search : [];
+    }
+
+    public function forgetSearch(): void
+    {
+        Session::forget(self::SEARCH);
+    }
+
+    /** The selected extras, keyed by extra id; [] when another entry owns the selection. */
+    public function extras(string $entryId): array
+    {
+        return $this->addons(self::EXTRAS, 'extras', $entryId);
+    }
+
+    /** The selected options, keyed by option id; [] when another entry owns the selection. */
+    public function options(string $entryId): array
+    {
+        return $this->addons(self::OPTIONS, 'options', $entryId);
+    }
+
+    /** The multi-results cart's selections; [] unless $entryId owns the cart. */
+    public function cart(string $entryId): array
+    {
+        if (Session::get(self::CART_OWNER) !== $this->owner($entryId)) {
+            return [];
+        }
+
+        return (array) Session::get(self::CART, []);
+    }
+
+    /**
+     * A selection names the entry that owns it. One without an owner (an array or a form object
+     * written by v6.6.0 or earlier) belongs to whichever entry reads it.
+     */
+    private function addons(string $key, string $field, string $entryId): array
+    {
+        $stored = Session::get($key);
+
+        if (! is_array($stored) && ! $stored instanceof Arrayable) {
+            return [];
+        }
+
+        $owner = data_get($stored, 'entry');
+
+        if ($owner !== null && $owner !== $this->owner($entryId)) {
+            return [];
+        }
+
+        return collect(data_get($stored, $field) ?? [])->all();
+    }
+
+    /** Entries own session state by their default-site id, which every site's page agrees on. */
+    private function owner(string $entryId): string
+    {
+        if (! Site::hasMultiple()) {
+            return $entryId;
+        }
+
+        $entry = Entry::find($entryId);
+
+        return $entry?->hasOrigin() ? $entry->origin()->id() : $entryId;
+    }
+}
