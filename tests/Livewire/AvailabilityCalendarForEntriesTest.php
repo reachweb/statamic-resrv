@@ -2,14 +2,20 @@
 
 namespace Reach\StatamicResrv\Tests\Livewire;
 
+use Illuminate\Support\Facades\Cache;
 use Livewire\Features\SupportLockedProperties\CannotUpdateLockedPropertyException;
 use Livewire\Livewire;
 use Reach\StatamicResrv\Exceptions\AvailabilityException;
 use Reach\StatamicResrv\Livewire\AvailabilitySearch;
+use Reach\StatamicResrv\Models\Availability;
+use Reach\StatamicResrv\Models\Entry as ResrvEntry;
+use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\RatePrice;
 use Reach\StatamicResrv\Tests\CreatesCruises;
 use Reach\StatamicResrv\Tests\TestCase;
 use Statamic\Entries\Entry;
+use Statamic\Fields\Field;
+use Statamic\Fields\Value;
 
 /**
  * The search calendar of a cruise page: one rate across the boats that sail it. A day is
@@ -121,6 +127,28 @@ class AvailabilityCalendarForEntriesTest extends TestCase
         );
     }
 
+    public function test_the_units_free_on_a_day_stop_at_what_the_rate_cap_leaves()
+    {
+        // The aegean has two units of each block it sails the full day from, the ionian one.
+        Availability::where('statamic_id', $this->boats['aegean']->id())
+            ->whereIn('rate_id', [$this->blocks['morning']->id, $this->blocks['afternoon']->id])
+            ->update(['available' => 2]);
+        $this->cruises['full-day']->update(['max_available' => 2]);
+        $this->bookCruise('aegean', 'full-day', 1);
+
+        $available = fn (array $calendar, int $day) => $calendar[today()->addDays($day)->toDateString()]['available'];
+        $calendar = $this->calendar();
+
+        // Three units free: the cap admits two on an open day, and one on a day it has one booked.
+        $this->assertSame(2, $available($calendar, 0));
+        $this->assertSame(1, $available($calendar, 1));
+
+        // With no cap, every free unit counts.
+        $this->cruises['full-day']->update(['max_available' => null]);
+        $this->assertSame(3, $available($this->calendar(), 0));
+        $this->assertSame(2, $available($this->calendar(), 1));
+    }
+
     public function test_only_the_listed_entries_the_rate_applies_to_count()
     {
         // The full day doesn't apply to the cyclades: its cheaper price never shows.
@@ -165,6 +193,41 @@ class AvailabilityCalendarForEntriesTest extends TestCase
                 $search->set($property, $forged);
                 $this->fail("{$property} was set from the browser.");
             } catch (CannotUpdateLockedPropertyException) {
+            }
+        }
+    }
+
+    public function test_a_disabled_entry_neither_frees_a_day_nor_sets_its_price()
+    {
+        ResrvEntry::whereItemId($this->boats['aegean']->id())->update(['enabled' => false]);
+        Cache::forget('resrv_disabled_entry_ids');
+        // Day 1: the ionian is taken, and the cheaper aegean is disabled.
+        $this->bookCruise('ionian', 'full-day', 1);
+
+        $calendar = $this->calendar();
+
+        $this->assertSame(
+            [0 => ['available', '510.00'], 1 => ['booked', null]],
+            $this->days($calendar, [0, 1]),
+        );
+        $this->assertSame($this->boats['ionian']->id(), $calendar[today()->toDateString()]['statamic_id']);
+    }
+
+    public function test_a_rate_with_no_entries_shows_an_empty_calendar()
+    {
+        // Another collection has a full day too, so the slug alone names no single rate.
+        Rate::factory()->create(['collection' => 'pages', 'slug' => 'full-day']);
+        // An Entries field with nothing picked: an empty query builder, or null with max_items 1.
+        $boats = new Value([], 'boats', (new Field('boats', ['type' => 'entries']))->fieldtype());
+        $boat = new Value(null, 'boat', (new Field('boat', ['type' => 'entries', 'max_items' => 1]))->fieldtype());
+
+        foreach ([$this->cruises['full-day']->id, 'full-day'] as $rate) {
+            foreach ([[], '', $boats->value(), $boat->value()] as $entries) {
+                $this->assertSame([], Livewire::test(AvailabilitySearch::class, [
+                    'entries' => $entries,
+                    'rate' => $rate,
+                    'showAvailabilityOnCalendar' => true,
+                ])->call('availabilityCalendar')->effects['returns'][0]);
             }
         }
     }

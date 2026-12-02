@@ -221,8 +221,9 @@ class AddonQuote
 
     /**
      * The stays an extra is priced for: those that offer it, or every stay when none does, so an
-     * extra booked before a rate condition hid it keeps its price when the booking is re-priced.
-     * price() refuses such an extra and extras() leaves it out.
+     * extra booked before a rate condition hid it still has a price in Reservation::extraCharges().
+     * price() refuses such an extra, extras() leaves it out, and Reservation::repriceBookedExtras()
+     * keeps its saved line.
      */
     protected function staysPricedFor(Extra $extra): array
     {

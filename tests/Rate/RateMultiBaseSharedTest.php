@@ -108,6 +108,26 @@ class RateMultiBaseSharedTest extends TestCase
             ->filter(fn ($row) => ! empty($row->pending)));
     }
 
+    public function test_a_booking_whose_block_has_no_row_for_the_day_takes_nothing()
+    {
+        // The afternoon row disappears between the availability check and the checkout's lock.
+        Availability::where('statamic_id', $this->boats['aegean']->id())
+            ->where('rate_id', $this->blocks['afternoon']->id)
+            ->whereDate('date', today()->addDay()->toDateString())
+            ->delete();
+
+        try {
+            $this->bookCruise('aegean', 'full-day');
+            $this->fail('The full day was booked without an afternoon row.');
+        } catch (AvailabilityException) {
+            //
+        }
+
+        $this->assertSame(1, $this->blockLeft('aegean', 'morning'));
+        $this->assertEmpty(Availability::where('rate_id', $this->blocks['morning']->id)->whereNotNull('pending')->get()
+            ->filter(fn ($row) => ! empty($row->pending)));
+    }
+
     public function test_each_block_records_the_booking_as_pending()
     {
         $reservation = $this->bookCruise('aegean', 'full-day');
@@ -148,6 +168,45 @@ class RateMultiBaseSharedTest extends TestCase
 
         $this->assertSame(1, $this->blockLeft('aegean', 'morning'));
         $this->assertSame(1, $this->blockLeft('aegean', 'afternoon'));
+    }
+
+    public function test_releasing_a_full_day_restores_the_blocks_it_took_after_its_blocks_are_edited()
+    {
+        $reservation = $this->bookCruise('aegean', 'full-day');
+
+        // The full day now draws from the evening alone.
+        $this->cruises['full-day']->update(['base_rate_id' => $this->blocks['evening']->id]);
+        $this->cruises['full-day']->additionalBaseRates()->sync([]);
+
+        $reservation->expire();
+
+        $this->assertSame(1, $this->blockLeft('aegean', 'morning'));
+        $this->assertSame(1, $this->blockLeft('aegean', 'afternoon'));
+        $this->assertSame(1, $this->blockLeft('aegean', 'evening'));
+        $this->assertEmpty(Availability::where('statamic_id', $this->boats['aegean']->id())->get()
+            ->filter(fn ($row) => ! empty($row->pending)));
+    }
+
+    public function test_a_legacy_bare_id_hold_is_released_only_from_the_current_blocks()
+    {
+        $reservation = $this->bookCruise('aegean', 'full-day');
+
+        // Holds written before keys were namespaced carry the bare reservation id, which another
+        // sequence can share, so it is trusted only on the blocks the full day still draws from.
+        Availability::where('statamic_id', $this->boats['aegean']->id())
+            ->whereIn('rate_id', [$this->blocks['morning']->id, $this->blocks['afternoon']->id])
+            ->whereDate('date', today()->addDay()->toDateString())
+            ->update(['pending' => json_encode([$reservation->id])]);
+        $this->cruises['full-day']->additionalBaseRates()->sync([]);
+
+        $reservation->expire();
+
+        $this->assertSame(1, $this->blockLeft('aegean', 'morning'));
+        $this->assertSame(0, $this->blockLeft('aegean', 'afternoon'));
+        $this->assertSame([$reservation->id], Availability::where('statamic_id', $this->boats['aegean']->id())
+            ->where('rate_id', $this->blocks['afternoon']->id)
+            ->whereDate('date', today()->addDay()->toDateString())
+            ->value('pending'));
     }
 
     public function test_other_boats_and_other_days_are_untouched()

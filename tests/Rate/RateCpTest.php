@@ -556,6 +556,21 @@ class RateCpTest extends TestCase
         $this->assertDatabaseHas('resrv_rates', ['id' => $blocks['afternoon']->id, 'deleted_at' => null]);
     }
 
+    public function test_can_delete_a_rate_once_the_rate_drawing_from_it_is_deleted()
+    {
+        $this->withExceptionHandling();
+        $this->makeStatamicItemWithResrvAvailabilityField();
+        $blocks = $this->timeBlocks();
+
+        $cruise = Rate::factory()->shared()->create(['collection' => 'pages', 'slug' => 'full-day', 'base_rate_id' => $blocks['morning']->id]);
+        $cruise->additionalBaseRates()->sync([$blocks['afternoon']->id]);
+
+        // Deleting the shared rate soft deletes it, which keeps its pivot rows.
+        $this->delete(cp_route('resrv.rate.destroy', $cruise->id))->assertOk();
+        $this->delete(cp_route('resrv.rate.destroy', $blocks['afternoon']->id))->assertOk();
+        $this->assertSoftDeleted('resrv_rates', ['id' => $blocks['afternoon']->id]);
+    }
+
     public function test_rejects_self_referencing_base_rate()
     {
         $this->withExceptionHandling();

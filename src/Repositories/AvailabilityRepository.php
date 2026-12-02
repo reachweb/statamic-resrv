@@ -333,6 +333,19 @@ class AvailabilityRepository
                 }
             }
 
+            // Every base rate must have a row for every night, or a block would go unheld.
+            $locked = $availabilities
+                ->map(fn ($row) => $row->rate_id.'|'.Carbon::parse($row->getRawOriginal('date'))->toDateString())
+                ->flip();
+
+            foreach (CarbonPeriod::create($date_start, $date_end, CarbonPeriod::EXCLUDE_END_DATE) as $date) {
+                foreach ($inventoryRateIds as $inventoryRateId) {
+                    if (! $locked->has($inventoryRateId.'|'.$date->toDateString())) {
+                        throw new AvailabilityException(__('Not enough availability for this rate.'));
+                    }
+                }
+            }
+
             $this->validateMaxAvailableForDateRange($rate, $date_start, $date_end, $reservationId, $quantity, $isChildReservation);
 
             return $this->addToPending($availabilities, $reservationId, $quantity, $isChildReservation);
@@ -346,7 +359,21 @@ class AvailabilityRepository
         $inventoryRateIds = $rate->inventoryRateIds();
 
         $changes = DB::transaction(function () use ($date_start, $date_end, $quantity, $statamic_id, $inventoryRateIds, $reservationId, $isChildReservation) {
-            $availabilities = $this->getLockedInventory($date_start, $date_end, $statamic_id, $inventoryRateIds);
+            // Release the rows that hold the reservation, not the rate's current base rates: those
+            // may have been edited since it was booked. A legacy bare-integer key could belong to
+            // another sequence, so it counts only on the current base rates.
+            $key = $this->pendingKey($reservationId, $isChildReservation);
+
+            // Matched in SQL, so only those rows are locked, in the order decrementShared() locks them.
+            $availabilities = Availability::where('date', '>=', $date_start)
+                ->where('date', '<', $date_end)
+                ->where('statamic_id', $statamic_id)
+                ->where(fn (Builder $query) => $query->whereJsonContains('pending', $key)
+                    ->orWhere(fn (Builder $query) => $query->whereIn('rate_id', $inventoryRateIds)->whereJsonContains('pending', $reservationId)))
+                ->orderBy('rate_id')
+                ->orderBy('date')
+                ->lockForUpdate()
+                ->get();
 
             return $this->removeFromPending($availabilities, $reservationId, $quantity, $isChildReservation);
         });
@@ -517,6 +544,27 @@ class AvailabilityRepository
         $bookedPerDay = $this->bookedPerDayForRate($rate, $dateStart, $dateEnd, null, false, false);
 
         return max(0, $rate->max_available - (int) max([0, ...$bookedPerDay]));
+    }
+
+    /**
+     * How many more units the shared rate's own cap admits on each day of [dateStart, dateEnd),
+     * keyed by date string, or null when the rate is not capped. The cap counts every entry.
+     *
+     * @return array<string, int>|null
+     */
+    public function remainingMaxAvailablePerDay(int $rateId, string $dateStart, string $dateEnd): ?array
+    {
+        $rate = Rate::withoutGlobalScopes()->find($rateId, ['id', 'max_available', 'availability_type']);
+
+        if (! $rate || ! $rate->isShared() || ! $rate->max_available) {
+            return null;
+        }
+
+        $bookedPerDay = $this->bookedPerDayForRate($rate, $dateStart, $dateEnd, null, false, false);
+
+        return collect(CarbonPeriod::create($dateStart, $dateEnd, CarbonPeriod::EXCLUDE_END_DATE))
+            ->mapWithKeys(fn ($date) => [$date->toDateString() => max(0, $rate->max_available - ($bookedPerDay[$date->toDateString()] ?? 0))])
+            ->all();
     }
 
     public function checkMaxAvailable(int $rateId, string $dateStart, string $dateEnd, int $quantity): bool

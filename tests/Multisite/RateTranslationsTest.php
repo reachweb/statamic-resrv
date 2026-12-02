@@ -4,6 +4,7 @@ namespace Reach\StatamicResrv\Tests\Multisite;
 
 use Inertia\Testing\AssertableInertia;
 use Livewire\Livewire;
+use Reach\StatamicResrv\Livewire\AvailabilityRateResults;
 use Reach\StatamicResrv\Livewire\AvailabilityResults;
 use Reach\StatamicResrv\Livewire\AvailabilitySearch;
 use Reach\StatamicResrv\Livewire\Checkout;
@@ -124,6 +125,47 @@ class RateTranslationsTest extends TestCase
         $this->assertSame([$this->rate->id => 'Ολοήμερη κρουαζιέρα'], collect($rows)->pluck('rateLabel', 'rate_id')->all());
     }
 
+    public function test_rate_results_list_and_book_only_the_entries_published_in_the_visitors_site()
+    {
+        Site::setCurrent('el');
+        $this->createCheckoutEntry();
+        $search = [
+            'dates' => ['date_start' => today()->addDay()->toDateString(), 'date_end' => today()->addDays(2)->toDateString()],
+            'quantity' => 1,
+        ];
+
+        // Chosen in Greek, then unpublished there before the checkout.
+        $chosen = Livewire::test(AvailabilityRateResults::class, ['rate' => $this->rate->id])
+            ->dispatch('availability-search-updated', $search)
+            ->call('selectEntry', $this->origin->id())->assertHasNoErrors();
+        $this->localized->published(false)->save();
+        $chosen->call('checkout')->assertHasErrors('entry')->assertNoRedirect();
+        $this->assertSame(0, Reservation::count());
+
+        // Published in English, unpublished in Greek: a Greek visitor can't see or book it.
+        foreach ([['rate' => $this->rate->id], ['rate' => $this->rate->id, 'entries' => [$this->origin->id()]]] as $params) {
+            $results = Livewire::test(AvailabilityRateResults::class, $params)
+                ->dispatch('availability-search-updated', $search)
+                ->assertDontSee('Αιγαίο');
+            $this->assertFalse($results->instance()->entries->has($this->origin->id()));
+
+            $results->call('selectEntry', $this->origin->id())->assertHasErrors('entry')->assertSet('entryId', null)
+                ->call('checkout')->assertHasErrors('entry');
+            $this->assertSame(0, Reservation::count());
+        }
+
+        // Unpublished in English, published in Greek: a Greek visitor sees and books it.
+        $this->origin->published(false)->save();
+        $this->localized->published(true)->save();
+
+        Livewire::test(AvailabilityRateResults::class, ['rate' => $this->rate->id])
+            ->dispatch('availability-search-updated', $search)
+            ->assertSee('Αιγαίο')
+            ->call('selectEntry', $this->origin->id())->assertHasNoErrors()
+            ->call('checkout')->assertHasNoErrors();
+        $this->assertSame('el', Reservation::sole()->site);
+    }
+
     public function test_the_checkout_shows_the_visitors_site()
     {
         session(['resrv_reservation' => $this->reservation('el', ['status' => 'pending'])->id]);
@@ -173,7 +215,7 @@ class RateTranslationsTest extends TestCase
         $this->get(cp_route('resrv.rates.index'))
             ->assertInertia(fn (AssertableInertia $page) => $page->where('sites', [['handle' => 'el', 'name' => 'Greek']]));
 
-        $payload = fn (array $translations) => [
+        $payload = fn (array|string $translations) => [
             'collection' => 'rooms',
             'apply_to_all' => true,
             'title' => 'Sunset cruise',
@@ -193,7 +235,7 @@ class RateTranslationsTest extends TestCase
         $this->assertNull($sunset->fresh()->translations);
 
         $this->withExceptionHandling();
-        foreach ([['fr' => ['title' => 'Coucher']], ['en' => ['title' => 'Sunset']], ['el' => ['subtitle' => 'x']]] as $invalid) {
+        foreach ([['fr' => ['title' => 'Coucher']], ['en' => ['title' => 'Sunset']], ['el' => ['subtitle' => 'x']], 'abc'] as $invalid) {
             $this->patchJson(cp_route('resrv.rate.update', $sunset), $payload($invalid))->assertStatus(422);
         }
     }

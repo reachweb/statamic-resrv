@@ -8,6 +8,7 @@ use Reach\StatamicResrv\Livewire\AvailabilityRateResults;
 use Reach\StatamicResrv\Livewire\Checkout;
 use Reach\StatamicResrv\Livewire\Extras;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
+use Reach\StatamicResrv\Models\ChildReservation;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Extra;
 use Reach\StatamicResrv\Models\ExtraCondition;
@@ -169,6 +170,35 @@ class ExtraRateConditionTest extends TestCase
         $this->assertSame([], $priced['blockers']);
         $this->assertSame('9.30', $priced['extras_total']->format());
         $this->assertSame('9.30', $quote->extras()->firstWhere('id', $this->extra->id)->price->format());
+    }
+
+    /**
+     * A cart booked the extra on its full-day stay only. Re-pricing it after a condition edit that
+     * leaves no stay offering it, as a coupon does, keeps the saved line instead of charging it for
+     * every stay; with the rules unchanged it is priced again for the stays that offer it.
+     */
+    public function test_re_pricing_keeps_the_line_of_an_extra_no_stay_offers_any_more()
+    {
+        $this->condition('show', ['full-day']);
+
+        $parent = Reservation::factory()->create(['item_id' => $this->boats['aegean']->id(), 'type' => 'parent']);
+        foreach ([['full-day', 1], ['sunset', 2]] as [$cruise, $day]) {
+            ChildReservation::factory()->withRate($this->cruises[$cruise]->id)->create(['reservation_id' => $parent->id] + array_intersect_key($this->stay($cruise, $day), array_flip(['date_start', 'date_end'])));
+        }
+
+        $line = fn () => $parent->extras()->sole()->pivot->only(['price', 'total']);
+
+        // Rules unchanged: the line is priced again for the full-day stay, which offers it.
+        $parent->extras()->attach($this->extra->id, ['quantity' => 1, 'price' => '1.00', 'total' => '1.00']);
+        $parent->repriceBookedExtras();
+        $this->assertSame(['price' => '4.65', 'total' => '4.65'], $line());
+
+        ExtraCondition::where('extra_id', $this->extra->id)->delete();
+        $this->condition('show', ['morning-cruise']);
+        $parent->repriceBookedExtras();
+
+        $this->assertSame(['price' => '4.65', 'total' => '4.65'], $line());
+        $this->assertSame('4.65', $parent->bookedAddonsTotal()->format());
     }
 
     public function test_a_rate_condition_on_another_rate_leaves_other_extras_alone()

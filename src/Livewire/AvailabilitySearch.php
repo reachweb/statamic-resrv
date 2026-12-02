@@ -58,7 +58,7 @@ class AvailabilitySearch extends Component
     #[Locked]
     public mixed $entries = [];
 
-    /** The rate the calendar shows across `entries`: its id or slug, and its id after mount. */
+    /** The rate the calendar shows across `entries`: its id or slug, and its id after mount when there are entries. */
     #[Locked]
     public int|string|null $rate = null;
 
@@ -79,7 +79,8 @@ class AvailabilitySearch extends Component
     {
         $this->entries = $this->entryIdsFromParameter($this->entries);
 
-        if ($this->rate !== null && $this->rate !== '') {
+        // Without entries there is no collection to find a slug in, and the calendar shows nothing.
+        if ($this->entries !== [] && $this->rate !== null && $this->rate !== '') {
             $this->rate = (int) $this->resolveRate($this->rate, $this->entries)->id;
         }
 
@@ -126,6 +127,11 @@ class AvailabilitySearch extends Component
             }
 
             return app(Availability::class)->getAvailabilityCalendarForEntries($this->entries, $this->rate);
+        }
+
+        // Only the calendar of several entries takes a rate: an empty Entries field leaves nothing to show.
+        if ($this->rate && ! $this->entry) {
+            return [];
         }
 
         return $this->getAvailabilityCalendar();

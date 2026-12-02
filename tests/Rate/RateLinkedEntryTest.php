@@ -11,7 +11,10 @@ use Reach\StatamicResrv\Tests\TestCase;
 use Statamic\Entries\Entry as StatamicEntry;
 use Statamic\Facades\Collection;
 use Statamic\Facades\Entry;
+use Statamic\Facades\Role;
 use Statamic\Facades\Site;
+use Statamic\Facades\User;
+use Statamic\Support\Str;
 
 /**
  * A rate can point at a content entry in any collection, such as a cruise rate at the cruise's page,
@@ -177,5 +180,23 @@ class RateLinkedEntryTest extends TestCase
                 ->assertJsonValidationErrors('linked_entry_id');
         }
         $this->assertNull($sunset->fresh()->linked_entry_id);
+    }
+
+    public function test_the_linked_entry_picker_lists_only_entries_in_collections_the_user_can_view()
+    {
+        $actingAs = function (array $permissions) {
+            $role = Role::make('role_'.Str::random(8))->addPermission($permissions)->save();
+            $this->actingAs(User::make()->id('user-'.Str::random(8))->email(Str::random(8).'@test.com')->assignRole($role));
+        };
+
+        $actingAs(['access cp', 'use resrv']);
+        $this->getJson(cp_route('resrv.rate.linkableEntries', ['search' => 'cruise']))->assertOk()->assertExactJson([]);
+        $this->getJson(cp_route('resrv.rate.linkableEntries', ['selected' => $this->page->id()]))->assertOk()->assertExactJson([]);
+
+        $actingAs(['access cp', 'use resrv', 'view boats entries', 'access en site', 'access el site']);
+        $this->getJson(cp_route('resrv.rate.linkableEntries', ['search' => 'cruise']))->assertOk()->assertExactJson([]);
+        $this->getJson(cp_route('resrv.rate.linkableEntries', ['selected' => $this->page->id()]))
+            ->assertOk()
+            ->assertExactJson([['id' => $this->boat->id(), 'title' => 'Aegean', 'collection' => 'Boats']]);
     }
 }

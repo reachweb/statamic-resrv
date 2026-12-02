@@ -1037,6 +1037,12 @@ class Reservation extends Model
                 continue;
             }
 
+            // A rate condition changed since step 1 hides the extra on every stay: the pivot doesn't
+            // say which stays it was charged for, so keep the line step 1 validated.
+            if ($quote->staysOffering($extra) === []) {
+                continue;
+            }
+
             $this->extras()->updateExistingPivot($extra->id, [
                 'price' => $quote->unitPrice($extra)->format(),
                 'total' => $quote->lineTotal($extra, (int) $extra->pivot->quantity)->format(),

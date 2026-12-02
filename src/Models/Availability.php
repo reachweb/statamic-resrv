@@ -876,7 +876,8 @@ class Availability extends Model implements AvailabilityContract
     /**
      * The calendar of one rate across several entries, such as a cruise across the boats that
      * sail it. A day is available when any entry can take the rate, at the lowest price among
-     * those entries; `available` counts the units free across them. A day the rate is offered
+     * those entries; `available` counts the units free across them, up to what the rate's Max
+     * available, which counts every entry, still admits that day. A day the rate is offered
      * on but every entry is taken is booked. Days no entry offers the rate on, with no price,
      * outside its dates or its booking lead time, are left out, like unavailable days on the
      * calendar of one entry.
@@ -886,10 +887,26 @@ class Availability extends Model implements AvailabilityContract
      */
     public function getAvailabilityCalendarForEntries(array $entryIds, int|string $rateId): array
     {
-        return collect($entryIds)
+        $disabled = array_flip($this->getDisabledIds());
+
+        $days = collect($entryIds)
+            ->reject(fn (string $id) => isset($disabled[$id]))
             ->flatMap(fn (string $id) => $this->calendarRows($id, (string) $rateId))
-            ->groupBy(fn ($row) => Carbon::parse($row->date)->format('Y-m-d'))
-            ->map(function (Collection $rows, string $date) use ($rateId) {
+            ->groupBy(fn ($row) => Carbon::parse($row->date)->format('Y-m-d'));
+
+        if ($days->isEmpty()) {
+            return [];
+        }
+
+        $dates = $days->keys()->sort();
+        $capLeft = app(AvailabilityRepositoryClass::class)->remainingMaxAvailablePerDay(
+            (int) $rateId,
+            $dates->first(),
+            Carbon::parse($dates->last())->addDay()->toDateString(),
+        );
+
+        return $days
+            ->map(function (Collection $rows, string $date) use ($rateId, $capLeft) {
                 $free = $rows->where('available', '>', 0);
                 $cheapest = $free->sortBy(fn ($row) => (int) $row->price->raw())->first();
 
@@ -897,7 +914,7 @@ class Availability extends Model implements AvailabilityContract
                     'date' => $date,
                     'status' => $cheapest ? 'available' : 'booked',
                     'price' => $cheapest?->price->format(),
-                    'available' => (int) $free->sum('available'),
+                    'available' => min((int) $free->sum('available'), $capLeft[$date] ?? PHP_INT_MAX),
                     'statamic_id' => $cheapest?->statamic_id,
                     'rate_id' => (int) $rateId,
                 ];

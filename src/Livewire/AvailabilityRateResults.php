@@ -28,8 +28,9 @@ use Statamic\Support\Traits\Hookable;
  * through the normal checkout.
  *
  * The rate, the entries and the rows are locked, and the choice is checked on the server: only an
- * entry the search found available under the rate can be booked, which rules out entries outside
- * the list and entries the rate doesn't apply to.
+ * entry listed in the current site that the search found available under the rate can be booked,
+ * which rules out entries outside the list, entries unpublished or private in the current site and
+ * entries the rate doesn't apply to.
  */
 class AvailabilityRateResults extends Component
 {
@@ -78,7 +79,8 @@ class AvailabilityRateResults extends Component
     /**
      * @param  int|string  $rate  The rate's id, or its slug in the entries' collection.
      * @param  mixed  $entries  Entry ids, as an array or a comma-separated list, or an Entries field.
-     *                          Every published entry the rate applies to when omitted.
+     *                          Every entry the rate applies to when omitted. Either way, only the
+     *                          entries published and public in the current site are listed.
      */
     public function mount(int|string $rate, mixed $entries = null): void
     {
@@ -100,7 +102,10 @@ class AvailabilityRateResults extends Component
         $this->runHooks('init');
     }
 
-    /** The listed entries in the current site, keyed by their default-site id. */
+    /**
+     * The listed entries in the current site, keyed by their default-site id: each one's
+     * localization there, or the entry itself without one, when that is published and public.
+     */
     #[Computed]
     public function entries(): Collection
     {
@@ -108,7 +113,7 @@ class AvailabilityRateResults extends Component
             $entry = Entry::find($id);
 
             return [$id => $entry?->in(Site::current()->handle()) ?? $entry];
-        })->filter();
+        })->filter(fn ($entry) => $entry && $entry->published() && ! $entry->private());
     }
 
     #[On('availability-search-updated')]
@@ -178,6 +183,13 @@ class AvailabilityRateResults extends Component
             return;
         }
 
+        // The entry may have been unpublished in this site since the visitor chose it.
+        if (! $this->canBook($this->entryId)) {
+            $this->addError('entry', __('statamic-resrv::frontend.entryNotAvailable'));
+
+            return;
+        }
+
         // Whatever rate the search carries now, the booking is for this component's rate, at the
         // price the visitor was shown; validateAvailabilityAndPrice() refuses it if that changed.
         // The checkout prices the extras and options the children saved for the entry under it.
@@ -224,15 +236,19 @@ class AvailabilityRateResults extends Component
     }
 
     /**
-     * Whether the search found the entry available under the rate. The rows hold only the listed
-     * entries, and an entry the rate doesn't apply to is never available, so this refuses both.
+     * Whether the entry is listed in the current site and the search found it available under the
+     * rate. The rows hold only the listed entries, and an entry the rate doesn't apply to is never
+     * available, so this refuses both, as well as an entry unpublished or private in this site.
      */
     protected function canBook(string $entryId): bool
     {
-        return ($this->rows[$entryId]['status'] ?? null) === 'available';
+        return ($this->rows[$entryId]['status'] ?? null) === 'available' && $this->entries->has($entryId);
     }
 
-    /** @return list<string> The enabled entries of the rate's collection that it applies to. */
+    /**
+     * @return list<string> The enabled entries of the rate's collection that it applies to. entries()
+     *                      keeps those published in the current site.
+     */
     protected function entriesTheRateAppliesTo(): array
     {
         $rate = Rate::with('entries')->findOrFail($this->rateId);
@@ -241,7 +257,7 @@ class AvailabilityRateResults extends Component
             ->where('enabled', true)
             ->orderBy('title')
             ->pluck('item_id')
-            ->filter(fn (string $id) => $rate->appliesToEntry($id) && Entry::find($id)?->published())
+            ->filter(fn (string $id) => $rate->appliesToEntry($id) && Entry::find($id))
             ->values()
             ->all();
     }

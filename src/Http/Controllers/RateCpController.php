@@ -18,8 +18,10 @@ use Reach\StatamicResrv\Enums\ReservationStatus;
 use Reach\StatamicResrv\Helpers\ResrvHelper;
 use Reach\StatamicResrv\Models\Entry;
 use Reach\StatamicResrv\Models\Rate;
+use Statamic\Facades\Collection as CollectionFacade;
 use Statamic\Facades\Entry as EntryFacade;
 use Statamic\Facades\Site;
+use Statamic\Facades\User;
 
 class RateCpController extends Controller
 {
@@ -121,15 +123,19 @@ class RateCpController extends Controller
 
         Rate::renameTrashedSlugs($data['collection'], $data['slug']);
 
-        $rate = Rate::create($data);
+        $rate = DB::transaction(function () use ($data, $entries, $additionalBaseRateIds) {
+            $rate = Rate::create($data);
 
-        if (! $data['apply_to_all'] && ! empty($entries)) {
-            $rate->entries()->sync($entries);
-        }
+            if (! $data['apply_to_all'] && ! empty($entries)) {
+                $rate->entries()->sync($entries);
+            }
 
-        if ($rate->isShared() && ! empty($additionalBaseRateIds)) {
-            $rate->additionalBaseRates()->sync($additionalBaseRateIds);
-        }
+            if ($rate->isShared() && ! empty($additionalBaseRateIds)) {
+                $rate->additionalBaseRates()->sync($additionalBaseRateIds);
+            }
+
+            return $rate;
+        });
 
         Cache::forget('resrv_rates_exist');
 
@@ -161,17 +167,20 @@ class RateCpController extends Controller
             Rate::renameTrashedSlugs($rate->collection, $data['slug']);
         }
 
-        $rate->update($data);
+        // One transaction, so no other connection sees a shared rate with only some of its bases.
+        DB::transaction(function () use ($rate, $data, $hasEntries, $entries, $hasAdditionalBaseRates, $additionalBaseRateIds) {
+            $rate->update($data);
 
-        if ($data['apply_to_all'] ?? $rate->apply_to_all) {
-            $rate->entries()->detach();
-        } elseif ($hasEntries) {
-            $rate->entries()->sync($entries);
-        }
+            if ($data['apply_to_all'] ?? $rate->apply_to_all) {
+                $rate->entries()->detach();
+            } elseif ($hasEntries) {
+                $rate->entries()->sync($entries);
+            }
 
-        if ($hasAdditionalBaseRates && $rate->isShared()) {
-            $rate->additionalBaseRates()->sync($additionalBaseRateIds);
-        }
+            if ($hasAdditionalBaseRates && $rate->isShared()) {
+                $rate->additionalBaseRates()->sync($additionalBaseRateIds);
+            }
+        });
 
         if ($request->inertia()) {
             return back();
@@ -207,15 +216,27 @@ class RateCpController extends Controller
     }
 
     /**
-     * The entries a rate can link to: any collection, on any site, each listed once as its origin.
-     * Matches the title in `search`, and lists the `selected` entry first.
+     * The entries a rate can link to: any collection the user can view, on any site, each listed
+     * once as its origin. Matches the title in `search`, and lists the `selected` entry first.
      */
     public function linkableEntries(Request $request): JsonResponse
     {
+        $user = User::current();
+        $collections = CollectionFacade::all()->filter(fn ($collection) => $user->can('view', $collection))->map->handle()->values()->all();
+
+        if ($collections === []) {
+            return response()->json([]);
+        }
+
         $search = trim((string) $request->query('search', ''));
         $selected = $request->query('selected') ? EntryFacade::find($request->query('selected')) : null;
 
+        if ($selected && ! $user->can('view', $selected)) {
+            $selected = null;
+        }
+
         $matches = EntryFacade::query()
+            ->whereIn('collection', $collections)
             ->when($search !== '', fn ($query) => $query->where('title', 'like', '%'.$search.'%'))
             ->orderBy('title')
             ->limit(50)
@@ -239,7 +260,8 @@ class RateCpController extends Controller
 
     public function destroy(Rate $rate): JsonResponse
     {
-        if ($rate->dependentRates()->exists() || DB::table('resrv_rate_base_rates')->where('base_rate_id', $rate->id)->exists()) {
+        // Rates that were deleted keep their pivot rows, so ask only the rates still in use.
+        if ($rate->dependentRates()->exists() || Rate::whereHas('additionalBaseRates', fn ($query) => $query->whereKey($rate->id))->exists()) {
             return response()->json(
                 ['message' => 'Cannot delete a rate that is used as a base for other rates.'],
                 422
@@ -316,6 +338,7 @@ class RateCpController extends Controller
             // The title and description on the other sites: [site handle => [title, description]].
             'translations' => [
                 'nullable',
+                'bail',
                 'array',
                 function ($attribute, $value, $fail) {
                     if (array_diff(array_keys($value), $this->translationSites()->pluck('handle')->all()) !== []) {
