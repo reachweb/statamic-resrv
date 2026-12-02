@@ -31,13 +31,13 @@ class LfAvailabilityFilter extends Component
     #[Locked]
     public bool $live = true;
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function ratesEnabled(): bool
     {
         return $this->rates;
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function ratesBlueprint(): ?string
     {
         return $this->rates ? $this->collection.'.'.$this->blueprint : null;

@@ -414,7 +414,7 @@ class CheckoutExtrasTest extends TestCase
         Livewire::test(Extras::class, ['reservation' => $selectedOn])
             ->call('toggleExtra', $extra->id);
 
-        $this->assertEquals($extra->id, collect(session('resrv-extras')->extras)->first()['id']);
+        $this->assertEquals($extra->id, collect(session('resrv-extras')['extras'])->first()['id']);
 
         // ...then another entry is booked, whose customer data does not have it.
         $reservation = Reservation::factory()->create([
@@ -805,7 +805,7 @@ class CheckoutExtrasTest extends TestCase
             ])
             ->assertHasNoErrors();
 
-        $extras = Livewire::test(Extras::class, ['entryId' => $this->entries->first()->id(), 'data' => session('resrv-search')])
+        $extras = Livewire::test(Extras::class, ['entryId' => $this->entries->first()->id(), 'data' => $results->get('data')])
             ->call('toggleExtra', $extra->id)
             ->call('updateExtraQuantity', $extra->id, 3);
 

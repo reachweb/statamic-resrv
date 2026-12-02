@@ -6,12 +6,12 @@ use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
-use Livewire\Attributes\Session;
 use Livewire\Component;
 use Livewire\WithPagination;
 use Reach\StatamicResrv\Enums\RateSorting;
 use Reach\StatamicResrv\Exceptions\AvailabilityException;
 use Reach\StatamicResrv\Exceptions\CutoffException;
+use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Rate;
@@ -70,7 +70,7 @@ class AvailabilityCollection extends Component
     #[Locked]
     public array $overrideRates = [];
 
-    #[Session('resrv-search')]
+    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     // False when the last search failed validation, so rows() skips querying with

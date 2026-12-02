@@ -9,6 +9,7 @@ use Reach\StatamicResrv\Livewire\AvailabilityResults;
 use Reach\StatamicResrv\Livewire\AvailabilitySearch;
 use Reach\StatamicResrv\Livewire\Checkout;
 use Reach\StatamicResrv\Livewire\Extras;
+use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Options;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Extra as ResrvExtra;
@@ -110,7 +111,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->call('clearDates')
             ->assertSet('data.dates', []);
 
-        $this->assertFalse(session('resrv-search')->hasDates());
+        $this->assertEmpty(session('resrv-search')['dates']);
     }
 
     protected function createFixedOption(): array
@@ -156,11 +157,23 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->assertHasNoErrors();
     }
 
+    /**
+     * The search form the results component passes its children as `:data`, rebuilt from the
+     * shared 'resrv-search' session key.
+     */
+    protected function searchForm(): AvailabilityData
+    {
+        $form = new AvailabilityData(new Extras, 'data');
+        $form->fill(session('resrv-search', []));
+
+        return $form;
+    }
+
     protected function extrasChild(array $params = []): Testable
     {
         return Livewire::test(Extras::class, array_merge([
             'entryId' => $this->entry->id(),
-            'data' => session('resrv-search'),
+            'data' => $this->searchForm(),
         ], $params));
     }
 
@@ -168,7 +181,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     {
         return Livewire::test(Options::class, array_merge([
             'entryId' => $this->entry->id(),
-            'data' => session('resrv-search'),
+            'data' => $this->searchForm(),
         ], $params));
     }
 
@@ -216,7 +229,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->assertDispatched('extras-updated');
 
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
-        $this->assertEquals('27.50', collect(session('resrv-extras')->extras)->first()['price']);
+        $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->first()['price']);
     }
 
     /**
@@ -240,7 +253,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('27.50', $this->portTaxesPrice($extras));
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
-        $this->assertEquals('27.50', collect(session('resrv-extras')->extras)->first()['price']);
+        $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->first()['price']);
     }
 
     public function test_extras_child_ignores_results_events_that_do_not_change_its_rate()
@@ -305,7 +318,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->assertNotDispatched('extras-updated');
 
         $this->assertEquals('20.00', $extras->get('enabledExtras.extras')->get($wifi->id)['price']);
-        $this->assertEquals('20.00', collect(session('resrv-extras')->extras)->get($wifi->id)['price']);
+        $this->assertEquals('20.00', collect(session('resrv-extras')['extras'])->get($wifi->id)['price']);
     }
 
     /**
@@ -394,7 +407,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->assertDispatched('options-updated');
 
         $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
-        $this->assertEquals('30.00', collect(session('resrv-options')->options)->first()['price']);
+        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->first()['price']);
     }
 
     public function test_options_child_without_the_resolved_rate_is_corrected_by_the_results_event()
@@ -414,7 +427,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('30.00', $this->valuePrice($options, $option, $value));
         $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
-        $this->assertEquals('30.00', collect(session('resrv-options')->options)->first()['price']);
+        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->first()['price']);
     }
 
     /**
@@ -441,7 +454,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('30.00', $this->valuePrice($options, $option, $value));
         $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
-        $this->assertEquals('30.00', collect(session('resrv-options')->options)->first()['price']);
+        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->first()['price']);
     }
 
     /**
@@ -500,7 +513,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->assertNotDispatched('options-updated');
 
         $this->assertEquals('45.50', $options->get('enabledOptions.options')->get($option->id)['price']);
-        $this->assertEquals('45.50', collect(session('resrv-options')->options)->get($option->id)['price']);
+        $this->assertEquals('45.50', collect(session('resrv-options')['options'])->get($option->id)['price']);
     }
 
     public function test_options_child_keeps_the_stored_price_of_a_selection_outside_its_list()
@@ -549,16 +562,16 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         // In the browser the children's events reach the results component; replay them so its
         // session-backed selection (the one the checkout reads) carries the children's prices.
         // Both payloads are read up front: every results request rewrites both session keys.
-        $extrasPayload = session('resrv-extras')->extras->toArray();
-        $optionsPayload = session('resrv-options')->options->toArray();
+        $extrasPayload = session('resrv-extras')['extras'];
+        $optionsPayload = session('resrv-options')['options'];
 
         $results->dispatch('extras-updated', $extrasPayload)
             ->dispatch('options-updated', $optionsPayload)
             ->call('checkout')
             ->assertHasNoErrors('availability');
 
-        $this->assertEquals('27.50', collect(session('resrv-extras')->extras)->first()['price']);
-        $this->assertEquals('30.00', collect(session('resrv-options')->options)->first()['price']);
+        $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->first()['price']);
+        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->first()['price']);
 
         $reservation = Reservation::where('item_id', $this->entry->id())->firstOrFail();
 
@@ -605,7 +618,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $results = $this->search($this->searchPayload(rate: $double->id), ['rates' => true]);
         $this->extrasChild(['effectiveRateId' => $double->id])->call('toggleExtra', $this->portTaxes->id);
 
-        $extrasPayload = session('resrv-extras')->extras->toArray();
+        $extrasPayload = session('resrv-extras')['extras'];
 
         $this->assertEquals('55.00', $extrasPayload[$this->portTaxes->id]['price']);
 
@@ -616,7 +629,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->dispatch('availability-search-updated', $this->searchPayload(rate: $this->single->id))
             ->assertHasNoErrors();
 
-        $this->assertEquals('55.00', collect(session('resrv-extras')->extras)->get($this->portTaxes->id)['price']);
+        $this->assertEquals('55.00', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
 
         $extras = $this->extrasChild(['effectiveRateId' => $this->single->id])
             ->assertDispatched('extras-updated');
@@ -626,7 +639,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         // The child is the last writer here. In the page the results component rewrites the key
         // with its own copy until the broadcast lands one round trip later; checkout() re-prices
         // regardless (see the rate-card test).
-        $this->assertEquals('27.50', collect(session('resrv-extras')->extras)->get($this->portTaxes->id)['price']);
+        $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
 
         // Mounted with the rate it prices under, the results event has nothing left to correct.
         $extras->dispatch('availability-results-updated', rateId: $this->single->id)
@@ -643,7 +656,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $results = $this->search($this->searchPayload(rate: $double->id), ['rates' => true]);
         $this->optionsChild(['effectiveRateId' => $double->id])->call('selectOption', $option->id, $value->id);
 
-        $optionsPayload = session('resrv-options')->options->toArray();
+        $optionsPayload = session('resrv-options')['options'];
 
         $this->assertEquals('60.00', $optionsPayload[$option->id]['price']);
 
@@ -652,7 +665,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->dispatch('availability-search-updated', $this->searchPayload(rate: $this->single->id))
             ->assertHasNoErrors();
 
-        $this->assertEquals('60.00', collect(session('resrv-options')->options)->get($option->id)['price']);
+        $this->assertEquals('60.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
 
         $options = $this->optionsChild(['effectiveRateId' => $this->single->id])
             ->assertDispatched('options-updated');
@@ -660,7 +673,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $this->assertEquals('30.00', $this->valuePrice($options, $option, $value));
         $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
         // Last writer here; in the page the parent's copy wins until the broadcast lands.
-        $this->assertEquals('30.00', collect(session('resrv-options')->options)->get($option->id)['price']);
+        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
 
         $options->dispatch('availability-results-updated', rateId: $this->single->id)
             ->assertNotDispatched('options-updated');
@@ -707,12 +720,12 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $extras = $this->extrasChild()->assertDispatched('extras-updated');
 
         $this->assertEquals('20.00', $extras->get('enabledExtras.extras')->get($wifi->id)['price']);
-        $this->assertEquals('20.00', collect(session('resrv-extras')->extras)->get($wifi->id)['price']);
+        $this->assertEquals('20.00', collect(session('resrv-extras')['extras'])->get($wifi->id)['price']);
 
         $options = $this->optionsChild()->assertDispatched('options-updated');
 
         $this->assertEquals('45.50', $options->get('enabledOptions.options')->get($option->id)['price']);
-        $this->assertEquals('45.50', collect(session('resrv-options')->options)->get($option->id)['price']);
+        $this->assertEquals('45.50', collect(session('resrv-options')['options'])->get($option->id)['price']);
     }
 
     /**
@@ -729,8 +742,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $this->extrasChild(['effectiveRateId' => $double->id])->call('toggleExtra', $this->portTaxes->id);
         $this->optionsChild(['effectiveRateId' => $double->id])->call('selectOption', $option->id, $value->id);
 
-        $this->assertEquals('55.00', collect(session('resrv-extras')->extras)->get($this->portTaxes->id)['price']);
-        $this->assertEquals('60.00', collect(session('resrv-options')->options)->get($option->id)['price']);
+        $this->assertEquals('55.00', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
+        $this->assertEquals('60.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
 
         $reservation = Reservation::factory()->create([
             'item_id' => $this->entry->id(),
@@ -777,8 +790,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $this->extrasChild(['effectiveRateId' => $double->id])->call('toggleExtra', $this->portTaxes->id);
         $this->optionsChild(['effectiveRateId' => $double->id])->call('selectOption', $option->id, $value->id);
 
-        $extrasPayload = session('resrv-extras')->extras->toArray();
-        $optionsPayload = session('resrv-options')->options->toArray();
+        $extrasPayload = session('resrv-extras')['extras'];
+        $optionsPayload = session('resrv-options')['options'];
 
         $this->assertEquals('55.00', $extrasPayload[$this->portTaxes->id]['price']);
         $this->assertEquals('60.00', $optionsPayload[$option->id]['price']);
@@ -796,8 +809,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->call('checkoutRate', (string) $this->single->id)
             ->assertHasNoErrors('availability');
 
-        $this->assertEquals('27.50', collect(session('resrv-extras')->extras)->get($this->portTaxes->id)['price']);
-        $this->assertEquals('30.00', collect(session('resrv-options')->options)->get($option->id)['price']);
+        $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
+        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
 
         $reservation = Reservation::where('item_id', $this->entry->id())->firstOrFail();
 
@@ -832,8 +845,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->call('checkout')
             ->assertHasNoErrors('availability');
 
-        $this->assertEquals('27.50', collect(session('resrv-extras')->extras)->get($this->portTaxes->id)['price']);
-        $this->assertEquals('30.00', collect(session('resrv-options')->options)->get($option->id)['price']);
+        $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
+        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
 
         Livewire::test(Checkout::class, ['enableExtrasStep' => false])
             ->assertHasNoErrors(['reservation', 'extras', 'options'])
@@ -859,11 +872,11 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $gone->delete();
 
-        $results->dispatch('extras-updated', session('resrv-extras')->extras->toArray())
+        $results->dispatch('extras-updated', session('resrv-extras')['extras'])
             ->call('checkout')
             ->assertHasNoErrors('availability');
 
-        $this->assertEquals('20.00', collect(session('resrv-extras')->extras)->get($gone->id)['price']);
+        $this->assertEquals('20.00', collect(session('resrv-extras')['extras'])->get($gone->id)['price']);
 
         Livewire::test(Checkout::class, ['enableExtrasStep' => false])
             ->assertHasErrors('extras')

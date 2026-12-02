@@ -1706,9 +1706,9 @@ class AvailabilityMultiResultsTest extends TestCase
         // Simulate the stale child snapshot overwriting the session after the parent's
         // fresh write: the extra is priced at the search quantity (1), not the cart's (2).
         $sessionExtras = session('resrv-extras');
-        $sessionExtras->extras = $sessionExtras->extras->map(
+        $sessionExtras['extras'] = collect($sessionExtras['extras'])->map(
             fn ($sessionExtra) => array_merge($sessionExtra, ['price' => '9.30'])
-        );
+        )->all();
         session(['resrv-extras' => $sessionExtras]);
 
         $checkout = Livewire::test(Checkout::class, ['enableExtrasStep' => false]);
@@ -1745,9 +1745,9 @@ class AvailabilityMultiResultsTest extends TestCase
 
         // Plant a stale snapshot in the shared session key (price computed at quantity 1).
         $sessionExtras = session('resrv-extras');
-        $sessionExtras->extras = $sessionExtras->extras->map(
+        $sessionExtras['extras'] = collect($sessionExtras['extras'])->map(
             fn ($sessionExtra) => array_merge($sessionExtra, ['price' => '9.30'])
-        );
+        )->all();
         session(['resrv-extras' => $sessionExtras]);
 
         // Mounting the Extras child must re-derive the enabled prices for the current cart

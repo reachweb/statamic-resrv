@@ -405,13 +405,13 @@ class AvailabilitySearchQueryParamsTest extends TestCase
 
         Blade::render('@livewire("availability-search", ["rates" => true, "entry" => $entry])', ['entry' => $entry->id()]);
 
-        $this->assertEquals($rateId, session('resrv-search')->rate);
+        $this->assertEquals($rateId, session('resrv-search')['rate']);
 
         // Same request: the later bar sees the link and the claimed dispatch.
         Blade::render('@livewire("availability-search", ["rates" => true])');
 
-        $this->assertSame(['date_start' => $this->day(5), 'date_end' => $this->day(6)], session('resrv-search')->dates);
-        $this->assertNull(session('resrv-search')->rate);
+        $this->assertSame(['date_start' => $this->day(5), 'date_end' => $this->day(6)], session('resrv-search')['dates']);
+        $this->assertNull(session('resrv-search')['rate']);
     }
 
     public function test_rate_only_seed_without_dates_does_not_dispatch_or_error()

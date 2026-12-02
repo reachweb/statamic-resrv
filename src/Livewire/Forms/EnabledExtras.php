@@ -14,6 +14,29 @@ class EnabledExtras extends Form
     #[Validate]
     public Collection $extras;
 
+    public function boot(): void
+    {
+        if (! isset($this->extras)) {
+            $this->extras = collect();
+        }
+    }
+
+    public function fill($values)
+    {
+        if (is_array($values) && is_array($values['extras'] ?? null)) {
+            $values['extras'] = collect($values['extras']);
+        }
+
+        parent::fill($values);
+    }
+
+    public function toSessionArray(): array
+    {
+        return [
+            'extras' => isset($this->extras) ? $this->extras->toArray() : [],
+        ];
+    }
+
     public function extrasToSync(): Collection
     {
         $this->validate();

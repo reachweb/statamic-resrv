@@ -11,6 +11,29 @@ class EnabledOptions extends Form
     #[Validate]
     public Collection $options;
 
+    public function boot(): void
+    {
+        if (! isset($this->options)) {
+            $this->options = collect();
+        }
+    }
+
+    public function fill($values)
+    {
+        if (is_array($values) && is_array($values['options'] ?? null)) {
+            $values['options'] = collect($values['options']);
+        }
+
+        parent::fill($values);
+    }
+
+    public function toSessionArray(): array
+    {
+        return [
+            'options' => isset($this->options) ? $this->options->toArray() : [],
+        ];
+    }
+
     public function optionsToSync(): Collection
     {
         $this->validate();

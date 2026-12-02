@@ -6,8 +6,8 @@ use Illuminate\Support\Collection;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
-use Livewire\Attributes\Session;
 use Livewire\Component;
+use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Statamic\Entries\Entry;
@@ -25,7 +25,7 @@ class AvailabilityList extends Component
     #[Locked]
     public string $entryId;
 
-    #[Session('resrv-search')]
+    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     #[Locked]
@@ -64,13 +64,13 @@ class AvailabilityList extends Component
         $this->runHooks('init');
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function entry(): ?Entry
     {
         return $this->getEntry($this->entryId);
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function entryRates(): array
     {
         return $this->computeEntryRates($this->entryId);

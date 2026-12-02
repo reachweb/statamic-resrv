@@ -10,6 +10,7 @@ use Livewire\Attributes\Session;
 use Livewire\Component;
 use Reach\StatamicResrv\Exceptions\AvailabilityException;
 use Reach\StatamicResrv\Facades\Price;
+use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledExtras;
 use Reach\StatamicResrv\Livewire\Forms\EnabledOptions;
@@ -36,7 +37,7 @@ class AvailabilityMultiResults extends Component
     #[Locked]
     public Collection $availability;
 
-    #[Session('resrv-search')]
+    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     #[Locked]
@@ -48,10 +49,10 @@ class AvailabilityMultiResults extends Component
     #[Locked]
     public $showOptions = false;
 
-    #[Session('resrv-extras')]
+    #[SessionForm('resrv-extras')]
     public EnabledExtras $enabledExtras;
 
-    #[Session('resrv-options')]
+    #[SessionForm('resrv-options')]
     public EnabledOptions $enabledOptions;
 
     /**
@@ -118,13 +119,13 @@ class AvailabilityMultiResults extends Component
         $this->runHooks('init');
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function entry(): ?Entry
     {
         return $this->getEntry($this->entryId);
     }
 
-    #[Computed(persist: true)]
+    #[Computed]
     public function entryRates(): array
     {
         return $this->computeEntryRates($this->entryId);

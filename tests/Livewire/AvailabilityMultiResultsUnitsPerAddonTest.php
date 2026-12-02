@@ -377,7 +377,7 @@ class AvailabilityMultiResultsUnitsPerAddonTest extends TestCase
             ->call('checkout')
             ->assertHasNoErrors('availability');
 
-        $this->assertEquals('1050.00', collect(session('resrv-extras')->extras)->first()['price']);
+        $this->assertEquals('1050.00', collect(session('resrv-extras')['extras'])->first()['price']);
 
         $parent = Reservation::where('type', 'parent')->where('item_id', $entry->id())->firstOrFail();
 
