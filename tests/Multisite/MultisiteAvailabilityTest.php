@@ -6,8 +6,13 @@ use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
 use Reach\StatamicResrv\Livewire\AvailabilityResults;
+use Reach\StatamicResrv\Livewire\Checkout;
+use Reach\StatamicResrv\Livewire\Extras;
 use Reach\StatamicResrv\Models\Availability;
+use Reach\StatamicResrv\Models\Entry as ResrvEntry;
+use Reach\StatamicResrv\Models\Extra as ResrvExtra;
 use Reach\StatamicResrv\Models\Rate;
+use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Scopes\ResrvSearch;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\TestCase;
@@ -206,6 +211,50 @@ class MultisiteAvailabilityTest extends TestCase
             ])
             ->assertHasNoErrors()
             ->assertSet('availability.data.price', '100.00');
+    }
+
+    // The results page, its Extras and the checkout must name the entry the same way on every site,
+    // or a selection made on the Greek page is lost on reload and missing from the booking.
+    #[Test]
+    public function an_extra_picked_on_a_localized_results_page_stays_selected_and_is_booked()
+    {
+        Blueprint::setDirectory(__DIR__.'/../../resources/blueprints');
+        $this->createMultisiteEntry();
+        $this->createCheckoutEntry();
+
+        $extra = ResrvExtra::factory()->create();
+        ResrvEntry::whereItemId($this->originEntry->id())->extras()->attach($extra->id);
+
+        Site::setCurrent('el');
+
+        $results = Livewire::test(AvailabilityResults::class, ['entry' => $this->localizedEntry->id(), 'showExtras' => true])
+            ->dispatch('availability-search-updated', [
+                'dates' => [
+                    'date_start' => $this->date->toISOString(),
+                    'date_end' => $this->date->copy()->add(1, 'day')->toISOString(),
+                ],
+                'quantity' => 1,
+                'rate' => null,
+            ])
+            ->assertHasNoErrors();
+
+        // The Extras the Greek page renders, with the entry id its view hands it.
+        $this->assertSame(1, preg_match('/wire:snapshot="([^"]+)"[^>]*wire:name="extras"/', $results->html(), $match));
+        $child = ['entryId' => json_decode(htmlspecialchars_decode($match[1], ENT_QUOTES), true)['data']['entryId'], 'data' => $results->get('data')];
+
+        Livewire::test(Extras::class, $child)->call('toggleExtra', $extra->id);
+
+        // Reloaded, the page still shows it selected.
+        $this->assertTrue(Livewire::test(Extras::class, $child)->instance()->isExtraSelected($extra->id));
+
+        $results->call('checkout')->assertHasNoErrors();
+        $reservation = Reservation::latest('id')->first();
+
+        Livewire::test(Checkout::class, ['enableExtrasStep' => false])
+            ->assertHasNoErrors()
+            ->assertSet('step', 2);
+
+        $this->assertDatabaseHas('resrv_reservation_extra', ['reservation_id' => $reservation->id, 'extra_id' => $extra->id]);
     }
 
     #[Test]

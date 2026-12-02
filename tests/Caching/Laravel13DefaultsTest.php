@@ -25,6 +25,7 @@ use Reach\StatamicResrv\Models\OptionValue;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Scopes\ResrvSearch;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\TestCase;
 use Statamic\Facades\Blueprint;
@@ -213,6 +214,9 @@ class Laravel13DefaultsTest extends TestCase
         $this->assertIsArray($storedExtras);
         $this->assertArrayHasKey('extras', $storedExtras);
         $this->assertSame((int) $extra->id, $storedExtras['extras'][$extra->id]['id']);
+        // The selection names its entry, so the checkout for this entry reads it back.
+        $this->assertSame($entry->id(), $storedExtras['entry']);
+        $this->assertArrayHasKey($extra->id, app(BookingSession::class)->extras($entry->id()));
 
         // 4. Parent results receives extras-updated and proceeds to checkout.
         $results->dispatch('extras-updated', $storedExtras['extras'])
@@ -300,6 +304,8 @@ class Laravel13DefaultsTest extends TestCase
         $this->assertIsArray($storedOptions);
         $this->assertArrayHasKey('options', $storedOptions);
         $this->assertSame($optionValue->id, $storedOptions['options'][$option->id]['value']);
+        $this->assertSame($entry->id(), $storedOptions['entry']);
+        $this->assertArrayHasKey($option->id, app(BookingSession::class)->options($entry->id()));
 
         $results->dispatch('options-updated', $storedOptions['options'])
             ->call('checkout')
