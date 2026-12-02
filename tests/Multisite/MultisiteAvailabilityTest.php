@@ -2,6 +2,7 @@
 
 namespace Reach\StatamicResrv\Tests\Multisite;
 
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\Test;
@@ -14,6 +15,7 @@ use Reach\StatamicResrv\Models\Extra as ResrvExtra;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Scopes\ResrvSearch;
+use Reach\StatamicResrv\Tags\Resrv as ResrvTag;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\TestCase;
 use Statamic\Facades\Antlers;
@@ -515,5 +517,35 @@ class MultisiteAvailabilityTest extends TestCase
         // The live_availability should be attached to the origin entry
         $this->assertArrayHasKey('live_availability', $returnedEntries->first()->toArray());
         $this->assertEquals('100.00', $returnedEntries->first()->get('live_availability')['price']);
+    }
+
+    #[Test]
+    public function cutoff_tag_reads_the_origin_rules_for_a_localized_entry()
+    {
+        $this->createMultisiteEntry();
+
+        Config::set('resrv-config.enable_cutoff_rules', true);
+        $resrvEntry = ResrvEntry::whereItemId($this->originEntry->id());
+        $resrvEntry->options = [
+            'cutoff_rules' => [
+                'enable_cutoff' => true,
+                'default_starting_time' => '16:00',
+                'default_cutoff_hours' => 3,
+            ],
+        ];
+        $resrvEntry->save();
+
+        Site::setCurrent('el');
+
+        // A localized page passes its own id from the context, not the origin's.
+        $tag = (new ResrvTag)
+            ->setParser(Antlers::parser())
+            ->setContext(['id' => $this->localizedEntry->id()]);
+        $tag->setParameters([]);
+
+        $result = $tag->cutoff();
+
+        $this->assertTrue($result['has_cutoff_rules']);
+        $this->assertEquals('13:00', $result['cutoff_time']);
     }
 }

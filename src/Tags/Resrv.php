@@ -7,11 +7,14 @@ use Illuminate\Support\Facades\Validator;
 use Reach\StatamicResrv\Enums\ReservationStatus;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Reservation;
+use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Statamic\Exceptions\NotFoundHttpException;
 use Statamic\Tags\Tags;
 
 class Resrv extends Tags
 {
+    use HandlesMultisiteIds;
+
     public function searchJson()
     {
         if (session()->missing('resrv_search')) {
@@ -90,7 +93,8 @@ class Resrv extends Tags
         }
 
         try {
-            $resrvEntry = ResrvEntry::whereItemId($entryId);
+            // Resrv data lives on the origin entry; a localization's id has no row of its own.
+            $resrvEntry = ResrvEntry::whereItemId($this->getDefaultSiteEntry($entryId)->id());
         } catch (\Exception $e) {
             return throw new \Exception('Resrv Tag error: Entry not found for ID: '.$entryId);
         }
