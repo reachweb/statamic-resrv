@@ -44,6 +44,9 @@ class LegacySerializationDefaultsTest extends TestCase
         $app['config']->set('session.driver', 'file');
         $app['config']->set('session.files', $this->sessionPath());
         $app['config']->set('session.serialization', 'php');
+        // setUp() travels to noon, but the session file keeps the real time as its mtime, which
+        // the file handler compares with now() minus the lifetime. A day covers any real time.
+        $app['config']->set('session.lifetime', 60 * 24);
 
         $app['config']->set('cache.default', 'array');
         $app['config']->set('cache.stores.array.serialize', true);
