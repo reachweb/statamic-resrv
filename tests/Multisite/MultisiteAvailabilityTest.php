@@ -12,6 +12,7 @@ use Reach\StatamicResrv\Livewire\Extras;
 use Reach\StatamicResrv\Models\Availability;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Extra as ResrvExtra;
+use Reach\StatamicResrv\Models\FixedPricing;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Scopes\ResrvSearch;
@@ -23,6 +24,7 @@ use Statamic\Facades\Blueprint;
 use Statamic\Facades\Collection;
 use Statamic\Facades\Entry;
 use Statamic\Facades\Site;
+use Statamic\Fields\Field;
 use Statamic\Tags\Collection\Collection as CollectionTag;
 
 class MultisiteAvailabilityTest extends TestCase
@@ -547,5 +549,22 @@ class MultisiteAvailabilityTest extends TestCase
 
         $this->assertTrue($result['has_cutoff_rules']);
         $this->assertEquals('13:00', $result['cutoff_time']);
+    }
+
+    #[Test]
+    public function fixed_pricing_augments_the_origin_packages_on_a_localized_entry()
+    {
+        $this->createMultisiteEntry();
+
+        FixedPricing::create(['statamic_id' => $this->originEntry->id(), 'days' => 3, 'price' => 250]);
+
+        $field = (new Field('resrv_fixed_pricing', ['type' => 'resrv_fixed_pricing']))
+            ->setParent($this->localizedEntry);
+
+        $packages = $field->fieldtype()->augment(null);
+
+        $this->assertCount(1, $packages);
+        $this->assertEquals(3, $packages[0]['days']);
+        $this->assertEquals('250.00', $packages[0]['price']);
     }
 }

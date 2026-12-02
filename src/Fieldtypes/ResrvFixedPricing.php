@@ -11,7 +11,11 @@ class ResrvFixedPricing extends Fieldtype
 
     public function augment($value)
     {
-        return Fixed::entry($this->field->parent()->id())
+        // Packages are stored against the origin entry, as preload() shows them in the CP.
+        $parent = $this->field->parent();
+        $entryId = $parent->hasOrigin() ? $parent->origin()->id() : $parent->id();
+
+        return Fixed::entry($entryId)
             ->orderBy('days')
             ->get()
             ->unique(fn ($row) => $row->days.'|'.$row->price)
