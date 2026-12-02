@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Reach\StatamicResrv\Enums\AddonBlocker;
 use Reach\StatamicResrv\Facades\Price;
+use Reach\StatamicResrv\Models\Availability;
 use Reach\StatamicResrv\Models\Extra;
 use Reach\StatamicResrv\Models\ExtraCondition;
 use Reach\StatamicResrv\Models\Option;
@@ -26,6 +27,9 @@ class AddonQuote
 {
     /** @var list<array{date_start: mixed, date_end: mixed, quantity: mixed, rate_id: mixed}> */
     public readonly array $stays;
+
+    /** The entry's price for each stay, looked up once for all the relative extras priced against it. */
+    protected array $stayPrices = [];
 
     /**
      * @param  iterable<array|\ArrayAccess>  $stays  each with date_start, date_end, quantity and rate_id
@@ -252,6 +256,10 @@ class AddonQuote
     protected function pricingData(array $stay, ?Extra $extra = null): array
     {
         $data = $stay + ['item_id' => $this->itemId];
+
+        if ($extra?->price_type === 'relative') {
+            $data['relative_price'] = $this->stayPrices[serialize($stay)] ??= (new Availability)->getPricing($data, $this->itemId, true);
+        }
 
         if ($this->customer !== null) {
             $data['customer'] = $extra && $this->lacksCustomPriceField($extra)

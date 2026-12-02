@@ -287,6 +287,11 @@ class Extra extends Model
 
     protected function getRelativePrice($data)
     {
+        // AddonQuote looks the stay's price up once for all its relative extras.
+        if (is_array($data) && array_key_exists('relative_price', $data)) {
+            return $data['relative_price'];
+        }
+
         if ($data instanceof Reservation) {
             $data = $this->initiateAvailabilityFromReservation($data);
         }
