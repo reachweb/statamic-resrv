@@ -517,6 +517,52 @@ class CheckoutExtrasTest extends TestCase
         $this->assertDatabaseMissing('resrv_reservation_extra', ['reservation_id' => $this->reservation->id]);
     }
 
+    // A custom extra multiplies by a guest count from the visitor's search, which a forged request
+    // can make negative. Multiplying by it would lower the total, and the checkout's own re-pricing
+    // would agree with it: show the extra at one unit's price and reject it at checkout instead.
+    public function test_a_custom_extra_never_multiplies_by_a_negative_customer_value()
+    {
+        Blueprint::setDirectory(__DIR__.'/../../resources/blueprints');
+
+        $entryId = $this->entries->first()->id();
+        $extra = ResrvExtra::factory()->custom()->create(); // 10 × adults
+        ResrvEntry::whereItemId($entryId)->extras()->attach($extra->id);
+
+        session([BookingSession::SEARCH => [
+            'dates' => ['date_start' => $this->date->toISOString(), 'date_end' => $this->date->copy()->addDays(2)->toISOString()],
+            'quantity' => 1,
+            'rate' => null,
+            'customer' => ['adults' => -5],
+        ]]);
+
+        $results = Livewire::test(AvailabilityResults::class, ['entry' => $entryId])->assertHasNoErrors();
+
+        Livewire::test(Extras::class, ['entryId' => $entryId, 'data' => $results->get('data')])
+            ->call('toggleExtra', $extra->id)
+            ->assertSet('enabledExtras.extras.'.$extra->id.'.price', '10.00');
+
+        // The reservation keeps the search's guests as its customer data.
+        $reservation = Reservation::factory()->for(Customer::factory()->withGuests(-5))->create([
+            'price' => '100.00',
+            'payment' => '100.00',
+            'item_id' => $entryId,
+        ]);
+
+        session(['resrv_reservation' => $reservation->id]);
+
+        // The checkout page's Extras re-prices the selection made next to the results for the reservation.
+        $extras = Livewire::test(Extras::class, ['reservation' => $reservation])
+            ->assertSet('enabledExtras.extras.'.$extra->id.'.price', '10.00');
+
+        Livewire::test(Checkout::class)
+            ->dispatch('extras-updated', $extras->get('enabledExtras.extras')->all())
+            ->call('handleFirstStep')
+            ->assertHasErrors(['extras' => 'The extra "'.$extra->name.'" is not available for this reservation.'])
+            ->assertSet('step', 1);
+
+        $this->assertDatabaseMissing('resrv_reservation_extra', ['reservation_id' => $reservation->id]);
+    }
+
     // An extra whose category was unpublished after selection disappears from the list and must be
     // rejected at checkout exactly like an unpublished extra.
     public function test_it_rejects_a_selected_extra_whose_category_was_unpublished_after_selection()

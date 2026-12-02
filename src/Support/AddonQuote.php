@@ -210,14 +210,15 @@ class AddonQuote
     }
 
     /**
-     * Whether $extra multiplies by a customer field that the customer data lacks or that isn't a number.
-     * It is priced ×1 then, and can't be booked. Without customer data it isn't checked.
+     * Whether $extra multiplies by a customer field that the customer data lacks, that isn't a number, or
+     * that is negative, which would lower the total. It is priced ×1 then, and can't be booked. Without
+     * customer data it isn't checked.
      */
     public function lacksCustomPriceField(Extra $extra): bool
     {
         return $this->customer !== null
             && $extra->price_type === 'custom'
-            && ! is_numeric($this->customer->get($extra->custom));
+            && ! Extra::isCustomPriceMultiplier($this->customer->get($extra->custom));
     }
 
     /**
