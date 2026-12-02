@@ -113,7 +113,7 @@ class AvailabilityResults extends Component
             $this->data->validate();
             $this->runHooks('availability-search-updated', $this->data);
         } catch (\Exception $exception) {
-            $this->dispatch('availability-results-updated', search: $this->data->toArray());
+            $this->dispatch('availability-results-updated', entryId: $this->entryId, search: $this->data->toArray());
             $this->addError('availability', $exception->getMessage());
 
             return;
@@ -123,9 +123,10 @@ class AvailabilityResults extends Component
 
         $this->runHooks('availability-results-updated', $this->availability);
 
-        // Tell the Extras/Options children the search as reconciled here and the rate it will book
-        // (see effectiveRateId()); with rates disabled the search itself carries none.
-        $this->dispatch('availability-results-updated', rateId: $this->effectiveRateId(), search: $this->data->toArray());
+        // Tell this entry's Extras/Options children the search as reconciled here and the rate it will
+        // book (see effectiveRateId()); with rates disabled the search itself carries none. The event
+        // reaches the whole page, so it names the entry for a page with several results components.
+        $this->dispatch('availability-results-updated', entryId: $this->entryId, rateId: $this->effectiveRateId(), search: $this->data->toArray());
     }
 
     /**
@@ -159,7 +160,7 @@ class AvailabilityResults extends Component
         try {
             $this->validateCutoffRules();
         } catch (\Exception $exception) {
-            $this->dispatch('availability-results-updated', search: $this->data->toArray());
+            $this->dispatch('availability-results-updated', entryId: $this->entryId, search: $this->data->toArray());
             $this->addError('cutoff', $exception->getMessage());
 
             return;

@@ -367,6 +367,42 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     }
 
     /**
+     * The results event reaches the whole page. With another entry's results on it, the children
+     * keep the search their own results component sent, not the other entry's search and rate.
+     */
+    public function test_children_ignore_another_entrys_results()
+    {
+        [$option, $value] = $this->createFixedOption();
+
+        $results = $this->search($this->searchPayload());
+
+        $extras = $this->extrasChild($results, ['effectiveRateId' => $this->single->id])
+            ->call('toggleExtra', $this->portTaxes->id);
+        $options = $this->optionsChild($results, ['effectiveRateId' => $this->single->id])
+            ->call('selectOption', $option->id, $value->id);
+
+        $other = $this->makeStatamicItemWithAvailability(available: 5, price: 50);
+
+        $otherResults = Livewire::test(AvailabilityResults::class, ['entry' => $other->id()])
+            ->dispatch('availability-search-updated', $this->searchPayload(quantity: 1, nights: 3))
+            ->assertHasNoErrors()
+            ->assertDispatched('availability-results-updated');
+
+        foreach ([$extras, $options] as $child) {
+            $this->relayResults($otherResults, $child)
+                ->assertHasNoErrors()
+                ->assertSet('data.dates', $this->searchPayload()['dates'])
+                ->assertSet('data.quantity', 2)
+                ->assertSet('effectiveRateId', $this->single->id)
+                ->assertNotDispatched('extras-updated')
+                ->assertNotDispatched('options-updated');
+        }
+
+        $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
+        $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
+    }
+
+    /**
      * A new search (dates change) re-prices under the rate the child already resolved, so a
      * per-day extra at 10/day goes 20 → 30 for 2 → 3 nights instead of 40 → 60.
      */
@@ -458,7 +494,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
 
-        $extras->dispatch('availability-results-updated', rateId: 999, search: $this->searchPayload(nights: 3))
+        $extras->dispatch('availability-results-updated', entryId: $this->entry->id(), rateId: 999, search: $this->searchPayload(nights: 3))
             ->assertNotDispatched('extras-updated')
             ->assertSet('effectiveRateId', null);
 
@@ -484,7 +520,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
 
-        $extras->dispatch('availability-results-updated', rateId: 999, search: $this->searchPayload(nights: 3))
+        $extras->dispatch('availability-results-updated', entryId: $this->entry->id(), rateId: 999, search: $this->searchPayload(nights: 3))
             ->assertNotDispatched('extras-updated')
             ->assertSet('effectiveRateId', null);
     }

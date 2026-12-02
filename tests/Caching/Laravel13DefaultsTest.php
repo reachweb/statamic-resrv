@@ -205,7 +205,7 @@ class Laravel13DefaultsTest extends TestCase
 
         // The results component hands Extras its search with the 'availability-results-updated' event.
         $this->roundTripSession();
-        $extras->dispatch('availability-results-updated', search: $results->get('data')->toArray())->assertHasNoErrors();
+        $extras->dispatch('availability-results-updated', entryId: $entry->id(), search: $results->get('data')->toArray())->assertHasNoErrors();
 
         $this->roundTripSession();
 
@@ -292,7 +292,7 @@ class Laravel13DefaultsTest extends TestCase
 
         // The results component hands Options its search with the 'availability-results-updated' event.
         $this->roundTripSession();
-        $options->dispatch('availability-results-updated', search: $results->get('data')->toArray())->assertHasNoErrors();
+        $options->dispatch('availability-results-updated', entryId: $entry->id(), search: $results->get('data')->toArray())->assertHasNoErrors();
 
         $this->roundTripSession();
 

@@ -298,12 +298,12 @@ class Extras extends Component
      * the rate that search will book. Price with those, not the search bar's copy in the session,
      * which may still carry a rate the results dropped. Re-price the list and the selection when
      * either changed. Dispatches without a search (lists, collections, multi-results, search bars)
-     * are ignored, and a search without a resolved rate keeps the last one.
+     * and another entry's results are ignored, and a search without a resolved rate keeps the last one.
      */
     #[On('availability-results-updated')]
-    public function updateEffectiveRate($rateId = null, $search = null): void
+    public function updateEffectiveRate($rateId = null, $search = null, $entryId = null): void
     {
-        if (! is_array($search) || isset($this->reservation) || $this->getMultiSelectionsFromSession() !== null) {
+        if (! is_array($search) || $entryId !== $this->entryId || isset($this->reservation) || $this->getMultiSelectionsFromSession() !== null) {
             return;
         }
 
