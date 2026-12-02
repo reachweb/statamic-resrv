@@ -26,6 +26,9 @@ final class BookingSession
 
     public const CART_OWNER = 'resrv-multi-cart-entry';
 
+    /** Each entry's owner, from owner(). The container keeps one instance per request. */
+    private array $owners = [];
+
     /**
      * The visitor's last search: ['dates' => [...], 'quantity' => int, 'rate' => ..., 'customer' => [...]],
      * or [] when there is none.
@@ -130,8 +133,12 @@ final class BookingSession
             return $entryId;
         }
 
-        $entry = Entry::find($entryId);
+        if (! isset($this->owners[$entryId])) {
+            $entry = Entry::find($entryId);
 
-        return $entry?->hasOrigin() ? $entry->origin()->id() : $entryId;
+            $this->owners[$entryId] = $entry?->hasOrigin() ? $entry->origin()->id() : $entryId;
+        }
+
+        return $this->owners[$entryId];
     }
 }

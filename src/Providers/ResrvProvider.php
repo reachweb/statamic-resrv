@@ -63,6 +63,7 @@ use Reach\StatamicResrv\Models\Affiliate;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Scopes\ResrvSearch;
 use Reach\StatamicResrv\Support\ActivityLog;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Support\SettingsBlueprint;
 use Reach\StatamicResrv\Support\SettingsMigrator;
 use Reach\StatamicResrv\Tags\Resrv;
@@ -227,6 +228,9 @@ class ResrvProvider extends AddonServiceProvider
         $this->app->singleton(PaymentGatewayManager::class, fn () => new PaymentGatewayManager);
 
         $this->app->singleton(ActivityLog::class, fn () => new ActivityLog);
+
+        // One per request, so it looks each entry's owner up once.
+        $this->app->scoped(BookingSession::class);
 
         $this->registerSerializableCacheClasses();
     }
