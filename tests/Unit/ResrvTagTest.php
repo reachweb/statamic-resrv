@@ -4,7 +4,9 @@ namespace Reach\StatamicResrv\Tests\Unit;
 
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Config;
+use Livewire\Livewire;
 use Reach\StatamicResrv\Enums\ReservationStatus;
+use Reach\StatamicResrv\Livewire\AvailabilitySearch;
 use Reach\StatamicResrv\Models\Customer;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Reservation;
@@ -42,7 +44,7 @@ class ResrvTagTest extends TestCase
     public function test_search_json_html_escapes_session_values()
     {
         // Antlers does not escape tag output, so the JSON itself must be safe to embed.
-        session(['resrv_search' => ['date_start' => '</script><script>alert(1)</script>']]);
+        session(['resrv-search' => ['dates' => ['date_start' => '</script><script>alert(1)</script>']]]);
 
         $output = $this->tag->searchJson();
 
@@ -50,7 +52,30 @@ class ResrvTagTest extends TestCase
         // hex-escaped (\uXXXX), not stripped — so a JS consumer still gets the real value.
         $this->assertStringNotContainsString('<', $output);
         $this->assertStringNotContainsString('>', $output);
-        $this->assertEquals('</script><script>alert(1)</script>', json_decode($output, true)['date_start']);
+        $this->assertEquals('</script><script>alert(1)</script>', json_decode($output, true)['dates']['date_start']);
+    }
+
+    public function test_search_json_prints_the_search_the_search_bar_saved()
+    {
+        // The search bar saves its form object under 'resrv-search'.
+        Livewire::test(AvailabilitySearch::class)
+            ->set('data.customer.adults', 2)
+            ->set('data.quantity', 2)
+            ->set('data.dates', [
+                'date_start' => '2030-06-01',
+                'date_end' => '2030-06-03',
+            ]);
+
+        $search = json_decode($this->tag->searchJson(), true);
+
+        $this->assertEquals(['date_start' => '2030-06-01', 'date_end' => '2030-06-03'], $search['dates']);
+        $this->assertSame(2, $search['quantity']);
+        $this->assertSame(['adults' => 2], $search['customer']);
+    }
+
+    public function test_search_json_prints_an_empty_list_without_a_search()
+    {
+        $this->assertSame('[]', $this->tag->searchJson());
     }
 
     public function test_reservation_from_uri_returns_404_when_customer_is_null()

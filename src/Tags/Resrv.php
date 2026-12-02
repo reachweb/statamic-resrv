@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Validator;
 use Reach\StatamicResrv\Enums\ReservationStatus;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Reservation;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Statamic\Exceptions\NotFoundHttpException;
 use Statamic\Tags\Tags;
@@ -17,13 +18,9 @@ class Resrv extends Tags
 
     public function searchJson()
     {
-        if (session()->missing('resrv_search')) {
-            return json_encode([]);
-        }
-
         // HTML-safe flags so the JSON is safe to embed directly in markup or attributes;
         // Antlers does not escape tag output, and default /-escaping alone is fragile.
-        return json_encode(session()->get('resrv_search'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        return json_encode(app(BookingSession::class)->search(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
     }
 
     public function reservationFromUri()
