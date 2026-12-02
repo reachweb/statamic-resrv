@@ -24,7 +24,7 @@ class ResrvCheckoutRedirect extends Tags
         // a gateway that still looks the id up unchecked must not reach the template.
         $redirectData = PendingPayment::guard($payment->handleRedirectBack());
 
-        // A failed payment leaves the checkout open, search included, so "try again" works: the
+        // A failed payment leaves the checkout open, search and add-ons included, so "try again" works: the
         // customer can go back to the checkout and pay, and their next search releases the
         // reservation's hold (ExpireReservations) instead of the dates staying blocked until the
         // hold lapses.
@@ -32,7 +32,9 @@ class ResrvCheckoutRedirect extends Tags
             return $this->makeResponse('failed', __('Payment failed'), __('Your payment was not successful. Please contact us or try again.'));
         }
 
+        // The booking is placed: the next one starts without this one's search and add-ons.
         app(BookingSession::class)->forgetSearch();
+        app(BookingSession::class)->forgetAddons();
         PendingPayment::endCheckout();
 
         if ($redirectData['status'] === true) {
