@@ -3,6 +3,7 @@
 namespace Reach\StatamicResrv\Livewire\Traits;
 
 use Illuminate\Support\Collection;
+use Reach\StatamicResrv\Livewire\AvailabilityMultiResults;
 use Reach\StatamicResrv\Models\ExtraCondition;
 use Reach\StatamicResrv\Support\BookingSession;
 
@@ -65,7 +66,7 @@ trait HandlesExtrasQueries
             return null;
         }
 
-        return app(BookingSession::class)->cart($this->entryId) ?: null;
+        return AvailabilityMultiResults::bookableSelections(app(BookingSession::class)->cart($this->entryId)) ?: null;
     }
 
     /**

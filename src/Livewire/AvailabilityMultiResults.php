@@ -101,6 +101,10 @@ class AvailabilityMultiResults extends Component
         $this->enabledExtras->extras = collect($session->extras($this->entryId));
         $this->enabledOptions->options = collect($session->options($this->entryId));
 
+        // A cart saved before the quantity cap, or before the maximum was lowered, can hold a
+        // line that can never be booked.
+        $this->dropUnbookableSelections();
+
         if ($search = $session->search()) {
             $this->availabilitySearchChanged($search);
         }
@@ -170,13 +174,22 @@ class AvailabilityMultiResults extends Component
 
     public function updateRateQuantity(int $rateId, int $quantity): void
     {
-        $this->rateQuantities[$rateId] = max(0, $quantity);
+        $this->rateQuantities[$rateId] = min(max(0, $quantity), (int) config('resrv-config.maximum_quantity'));
     }
 
     public function addSelections(): void
     {
         if (! $this->data->hasDates()) {
             $this->addError('availability', __('Please select dates first.'));
+
+            return;
+        }
+
+        // rateQuantities is public, so a quantity can arrive without updateRateQuantity()'s cap.
+        // A line over the maximum can never be booked, and the cart's Extras throw pricing it.
+        $maxQuantity = config('resrv-config.maximum_quantity');
+        if (collect($this->rateQuantities)->contains(fn ($quantity) => $quantity > $maxQuantity)) {
+            $this->addError('availability', __('You cannot reserve these many in one reservation.'));
 
             return;
         }
@@ -217,6 +230,51 @@ class AvailabilityMultiResults extends Component
         app(BookingSession::class)->putCart($this->entryId, $this->selections);
         $this->recalculateAddonPricing();
         $this->dispatch('multi-selections-updated');
+    }
+
+    /** selections is public, so the client can write a line updateRateQuantity() never allowed. */
+    public function updatedSelections(): void
+    {
+        $this->dropUnbookableSelections();
+    }
+
+    /**
+     * The cart lines whose quantity is between 1 and the maximum quantity. Pricing a line above
+     * the maximum throws (the cart's Extras and Options render it), and checkout() rejects it.
+     *
+     * @param  array<int, array{quantity: mixed}>  $selections
+     * @return array<int, array{quantity: mixed}>
+     */
+    public static function bookableSelections(array $selections): array
+    {
+        $maxQuantity = (int) config('resrv-config.maximum_quantity');
+
+        return array_values(array_filter(
+            $selections,
+            fn ($selection) => is_numeric($selection['quantity'] ?? null)
+                && $selection['quantity'] >= 1
+                && $selection['quantity'] <= $maxQuantity
+        ));
+    }
+
+    protected function dropUnbookableSelections(): void
+    {
+        $bookable = self::bookableSelections($this->selections);
+
+        if (count($bookable) === count($this->selections)) {
+            return;
+        }
+
+        $this->selections = $bookable;
+
+        if (empty($this->selections)) {
+            app(BookingSession::class)->forgetCart();
+            app(BookingSession::class)->forgetAddons();
+        } else {
+            app(BookingSession::class)->putCart($this->entryId, $this->selections);
+        }
+
+        $this->recalculateAddonPricing();
     }
 
     public function removeSelection(int $index): void
