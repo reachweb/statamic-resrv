@@ -44,7 +44,11 @@ class Resrv extends Tags
             throw new NotFoundHttpException;
         }
 
-        return $reservation;
+        // A pair cannot loop over an Eloquent model (it prints the model's JSON instead), so it gets
+        // the array: prices as strings, the entry's id, title, slug and url, and the customer.
+        // A variable keeps the model, whose relations and accessors (rate, extras, childs...)
+        // Antlers reads lazily.
+        return $this->isPair ? $reservation->toArray() : $reservation;
     }
 
     /**

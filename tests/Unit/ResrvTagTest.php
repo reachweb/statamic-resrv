@@ -9,6 +9,7 @@ use Reach\StatamicResrv\Enums\ReservationStatus;
 use Reach\StatamicResrv\Livewire\AvailabilitySearch;
 use Reach\StatamicResrv\Models\Customer;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
+use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Tags\Resrv;
 use Reach\StatamicResrv\Tests\CreatesEntries;
@@ -116,6 +117,36 @@ class ResrvTagTest extends TestCase
 
         $reservation = $this->tag->reservationFromUri();
         $this->assertEquals('TEST02', $reservation->reference);
+    }
+
+    public function test_reservation_from_uri_renders_in_antlers()
+    {
+        $customer = Customer::factory()->create(['email' => 'render@example.com']);
+        $rate = Rate::forEntry($this->entry->id())->first();
+        $rate->update(['title' => 'Sea View']);
+
+        $reservation = Reservation::factory()->create([
+            'item_id' => $this->entry->id(),
+            'status' => ReservationStatus::CONFIRMED,
+            'reference' => 'RENDER01',
+            'customer_id' => $customer->id,
+            'rate_id' => $rate->id,
+            'price' => '150.50',
+        ]);
+
+        // A real page render: the tag is used as a pair and assigned to a variable, which also
+        // reaches the reservation's relations.
+        $this->withFakeViews();
+        $this->viewShouldReturnRaw('layout', '{{ template_content }}');
+        $this->viewShouldReturnRaw('default', implode('', [
+            '{{ resrv:reservation_from_uri }}[{{ reference }}|{{ price }}|{{ entry:title }}]{{ /resrv:reservation_from_uri }}',
+            '{{ booking = {resrv:reservation_from_uri} }}[{{ booking:reference }}|{{ booking:rate:title }}]',
+        ]));
+
+        $this->get($this->entry->absoluteUrl().'?ref=RENDER01&hash='.$reservation->customerLookupHash())
+            ->assertOk()
+            ->assertSee('[RENDER01|150.50|'.$this->entry->get('title').']', false)
+            ->assertSee('[RENDER01|Sea View]', false);
     }
 
     public function test_reservation_from_uri_accepts_reference_longer_than_10_chars()
