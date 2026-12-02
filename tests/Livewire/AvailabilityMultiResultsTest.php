@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Reach\StatamicResrv\Events\ReservationCreated;
 use Reach\StatamicResrv\Exceptions\AvailabilityException;
 use Reach\StatamicResrv\Exceptions\ReservationException;
@@ -1322,6 +1323,82 @@ class AvailabilityMultiResultsTest extends TestCase
         $component->call('removeSelection', 0);
 
         $this->assertTrue($component->get('enabledExtras.extras')->isEmpty());
+    }
+
+    public static function cartEmptyingCalls(): array
+    {
+        return [
+            'clear the cart' => ['clearSelections', []],
+            'remove its last line' => ['removeSelection', [0]],
+        ];
+    }
+
+    /**
+     * The browser sends the cart panel's Extras and Options in the same request as the action
+     * that empties the cart, because their #[Reactive] prop binds them to it. The add-ons they
+     * saved must stay forgotten, or the next cart line starts with them selected.
+     */
+    #[DataProvider('cartEmptyingCalls')]
+    public function test_emptying_the_cart_forgets_the_addons_its_panel_saved(string $method, array $params)
+    {
+        [$entryId, $adultsRate] = $this->createMultiRateEntry();
+
+        $extra = ResrvExtra::factory()->create();
+        ResrvEntry::whereItemId($entryId)->extras()->attach($extra->id);
+
+        $option = Option::factory()
+            ->notRequired()
+            ->has(OptionValue::factory(), 'values')
+            ->create(['item_id' => $entryId]);
+
+        $parent = Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId, 'showExtras' => true, 'showOptions' => true])
+            ->dispatch('availability-search-updated', $this->searchPayload())
+            ->call('updateRateQuantity', $adultsRate->id, 1)
+            ->call('addSelections');
+
+        // The visitor picks an extra and an option in the cart panel, each in its own request.
+        [$extras] = $this->postLivewireUpdate([$this->snapshotOf($parent->html(), 'extras'), 'toggleExtra', [$extra->id]]);
+        [$options] = $this->postLivewireUpdate([$this->snapshotOf($parent->html(), 'options'), 'selectOption', [$option->id, $option->values->first()->id]]);
+
+        $session = app(BookingSession::class);
+        $this->assertNotEmpty($session->extras($entryId));
+        $this->assertNotEmpty($session->options($entryId));
+
+        $this->postLivewireUpdate(
+            [$parent->snapshot, $method, $params],
+            [json_decode($extras['snapshot'], true), '$commit', []],
+            [json_decode($options['snapshot'], true), '$commit', []],
+        );
+
+        $this->assertSame([], $session->cart($entryId));
+        $this->assertSame([], $session->extras($entryId));
+        $this->assertSame([], $session->options($entryId));
+    }
+
+    protected function snapshotOf(string $html, string $component): array
+    {
+        $this->assertSame(1, preg_match('/wire:snapshot="([^"]+)"[^>]*wire:name="'.$component.'"/', $html, $match));
+
+        return json_decode(htmlspecialchars_decode($match[1], ENT_QUOTES), true);
+    }
+
+    /** Post one Livewire update request, as the browser bundles it: [snapshot, method, params] per component. */
+    protected function postLivewireUpdate(array ...$commits): array
+    {
+        app('livewire')->flushState();
+
+        $response = $this->withoutMiddleware()
+            ->withHeaders(['X-Livewire' => 'true'])
+            ->post(app('livewire')->getUpdateUri(), ['components' => array_map(fn ($commit) => [
+                'snapshot' => json_encode($commit[0]),
+                'updates' => [],
+                'calls' => [['method' => $commit[1], 'params' => $commit[2], 'metadata' => []]],
+            ], $commits)])
+            ->assertOk();
+
+        app('livewire')->flushState();
+
+        return $response->json('components');
     }
 
     // --- Fix 2: Reject total quantity exceeding maximum_quantity ---

@@ -83,6 +83,13 @@ class Options extends Component
     /** Options owns the selection: it saves it for its entry after every request. */
     public function dehydrate(): void
     {
+        // A cart panel's Options still runs in the request that empties the cart: its #[Reactive]
+        // prop bundles it with the parent's clearSelections() or removeSelection(), which forgot
+        // the add-ons. Saving its selection then would bring them back.
+        if ($this->useMultiSelections && $this->getMultiSelectionsFromSessionForOptions() === null) {
+            return;
+        }
+
         app(BookingSession::class)->putOptions($this->addonOwner(), $this->enabledOptions->options);
     }
 

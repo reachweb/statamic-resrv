@@ -93,6 +93,13 @@ class Extras extends Component
     /** Extras owns the selection: it saves it for its entry after every request. */
     public function dehydrate(): void
     {
+        // A cart panel's Extras still runs in the request that empties the cart: its #[Reactive]
+        // prop bundles it with the parent's clearSelections() or removeSelection(), which forgot
+        // the add-ons. Saving its selection then would bring them back.
+        if ($this->useMultiSelections && $this->getMultiSelectionsFromSession() === null) {
+            return;
+        }
+
         app(BookingSession::class)->putExtras($this->addonOwner(), $this->enabledExtras->extras);
     }
 
