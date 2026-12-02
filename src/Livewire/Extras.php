@@ -64,6 +64,14 @@ class Extras extends Component
     #[Locked]
     public ?int $effectiveRateId = null;
 
+    /**
+     * The Livewire id of the results component that rendered this child, set by the results view.
+     * The child follows only that component's 'availability-results-updated' events. Without it, as
+     * from a results view published before v6.7.0, it follows any results component of its entry.
+     */
+    #[Locked]
+    public ?string $resultsId = null;
+
     public function mount()
     {
         if (! isset($this->reservation) && ! $this->entryId) {
@@ -294,16 +302,20 @@ class Extras extends Component
     }
 
     /**
-     * The results component searched: it sends the search as it reconciled it for this entry and
-     * the rate that search will book. Price with those, not the search bar's copy in the session,
-     * which may still carry a rate the results dropped. Re-price the list and the selection when
-     * either changed. Dispatches without a search (lists, collections, multi-results, search bars)
-     * and another entry's results are ignored, and a search without a resolved rate keeps the last one.
+     * The results component that rendered this child searched: it sends the search as it reconciled
+     * it for this entry and the rate that search will book. Price with those, not the search bar's
+     * copy in the session, which may still carry a rate the results dropped. Re-price the list and
+     * the selection when either changed. Ignored: dispatches without a search (lists, collections,
+     * multi-results, search bars), and those from any other results component on the page, even one
+     * for this entry such as a nearby-dates list (see $resultsId). A search without a resolved rate
+     * keeps the last one.
      */
     #[On('availability-results-updated')]
-    public function updateEffectiveRate($rateId = null, $search = null, $entryId = null): void
+    public function updateEffectiveRate($rateId = null, $search = null, $entryId = null, $resultsId = null): void
     {
-        if (! is_array($search) || $entryId !== $this->entryId || isset($this->reservation) || $this->getMultiSelectionsFromSession() !== null) {
+        $fromOwnResults = $this->resultsId !== null ? $resultsId === $this->resultsId : $entryId === $this->entryId;
+
+        if (! is_array($search) || ! $fromOwnResults || isset($this->reservation) || $this->getMultiSelectionsFromSession() !== null) {
             return;
         }
 

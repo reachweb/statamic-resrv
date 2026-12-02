@@ -2,6 +2,7 @@
 
 namespace Reach\StatamicResrv\Tests\Livewire;
 
+use Illuminate\Support\Arr;
 use Livewire\Features\SupportEvents\SupportEvents;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -76,7 +77,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         ResrvEntry::whereItemId($this->entry->id())->extras()->attach($this->portTaxes->id);
     }
 
-    protected function addDoubleRate(): Rate
+    protected function addDoubleRate(int $price = 100): Rate
     {
         $double = Rate::factory()->create([
             'collection' => 'cabins',
@@ -84,7 +85,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             'title' => 'Double',
         ]);
 
-        $this->createAvailabilityForEntry($this->entry, 100, 5, $double->id, 4);
+        $this->createAvailabilityForEntry($this->entry, $price, 5, $double->id, 4);
 
         return $double;
     }
@@ -187,6 +188,14 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             'entryId' => $this->entry->id(),
             'data' => $this->searchForm($results),
         ], $params));
+    }
+
+    /** The props the results view hands the $component child it rendered. */
+    protected function renderedChildProps(Testable $results, string $component): array
+    {
+        $this->assertSame(1, preg_match('/wire:snapshot="([^"]+)"[^>]*wire:name="'.$component.'"/', $results->html(), $match));
+
+        return json_decode(htmlspecialchars_decode($match[1], ENT_QUOTES), true)['data'];
     }
 
     /** Deliver the last $event $from dispatched to $to, as the browser does: only when $to listens for it. */
@@ -400,6 +409,75 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
         $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
+    }
+
+    /**
+     * A page with two results components for one entry: the main results with rates, and a
+     * nearby-dates list (extraDays) without. Both answer a search with the results event for the
+     * entry, the nearby one last in page order, with no rate in its search and the first rate as
+     * the one it books. The main results' Extras must follow only the main results.
+     */
+    public function test_extras_child_follows_only_the_results_component_that_rendered_it()
+    {
+        $double = $this->addDoubleRate(price: 80);
+
+        $relative = ResrvExtra::factory()->relative()->create(['price' => '0.05']); // 5% of the stay
+        ResrvEntry::whereItemId($this->entry->id())->extras()->attach($relative->id);
+
+        $main = $this->search($this->searchPayload(quantity: 1, rate: $this->single->id), ['rates' => true, 'showExtras' => true]);
+        $nearby = $this->search($this->searchPayload(quantity: 1, rate: $this->single->id), ['extraDays' => 2]);
+
+        $extras = $this->extrasChild($main, Arr::only($this->renderedChildProps($main, 'extras'), ['effectiveRateId', 'resultsId']))
+            ->call('toggleExtra', $relative->id);
+
+        // 5% of 2 nights at 100 under the 'single' rate.
+        $this->assertEquals('10.00', $extras->get('enabledExtras.extras')->get($relative->id)['price']);
+
+        // The visitor switches the search to the 'double' rate; both components answer it.
+        $switched = $this->searchPayload(quantity: 1, rate: $double->id);
+        $main->dispatch('availability-search-updated', $switched)->assertHasNoErrors();
+        $nearby->dispatch('availability-search-updated', $switched)->assertHasNoErrors()->assertSet('data.rate', null);
+        $this->assertSame((int) $this->single->id, $nearby->instance()->effectiveRateId());
+
+        $this->relayResults($main, $extras)->assertDispatched('extras-updated');
+        $this->relayResults($nearby, $extras)
+            ->assertSet('data.rate', $double->id)
+            ->assertSet('effectiveRateId', $double->id)
+            ->assertNotDispatched('extras-updated');
+
+        // 5% of 2 nights at 80 under the 'double' rate.
+        $this->assertEquals('8.00', $extras->extras->firstWhere('id', $relative->id)->price->format());
+        $this->assertEquals('8.00', $extras->get('enabledExtras.extras')->get($relative->id)['price']);
+    }
+
+    /** The same page as above, for the main results' Options. */
+    public function test_options_child_follows_only_the_results_component_that_rendered_it()
+    {
+        $double = $this->addDoubleRate();
+        [$option, $value] = $this->createFixedOption();
+
+        $main = $this->search($this->searchPayload(rate: $this->single->id), ['rates' => true, 'showOptions' => true]);
+        $nearby = $this->search($this->searchPayload(rate: $this->single->id), ['extraDays' => 2]);
+
+        $options = $this->optionsChild($main, Arr::only($this->renderedChildProps($main, 'options'), ['effectiveRateId', 'resultsId']))
+            ->call('selectOption', $option->id, $value->id);
+
+        // 30 for 2 berths, which the 'single' rate counts as one unit.
+        $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
+
+        $switched = $this->searchPayload(rate: $double->id);
+        $main->dispatch('availability-search-updated', $switched)->assertHasNoErrors();
+        $nearby->dispatch('availability-search-updated', $switched)->assertHasNoErrors()->assertSet('data.rate', null);
+        $this->assertSame((int) $this->single->id, $nearby->instance()->effectiveRateId());
+
+        $this->relayResults($main, $options)->assertDispatched('options-updated');
+        $this->relayResults($nearby, $options)
+            ->assertSet('data.rate', $double->id)
+            ->assertSet('effectiveRateId', $double->id)
+            ->assertNotDispatched('options-updated');
+
+        // 30 for each of the 2 berths under the 'double' rate, which has no divisor.
+        $this->assertEquals('60.00', $options->get('enabledOptions.options')->get($option->id)['price']);
     }
 
     /**
