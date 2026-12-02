@@ -7,20 +7,20 @@ use Illuminate\Support\Facades\Validator;
 use Reach\StatamicResrv\Enums\ReservationStatus;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Reservation;
+use Reach\StatamicResrv\Support\BookingSession;
+use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Statamic\Exceptions\NotFoundHttpException;
 use Statamic\Tags\Tags;
 
 class Resrv extends Tags
 {
+    use HandlesMultisiteIds;
+
     public function searchJson()
     {
-        if (session()->missing('resrv_search')) {
-            return json_encode([]);
-        }
-
         // HTML-safe flags so the JSON is safe to embed directly in markup or attributes;
         // Antlers does not escape tag output, and default /-escaping alone is fragile.
-        return json_encode(session()->get('resrv_search'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        return json_encode(app(BookingSession::class)->search(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
     }
 
     public function reservationFromUri()
@@ -44,7 +44,11 @@ class Resrv extends Tags
             throw new NotFoundHttpException;
         }
 
-        return $reservation;
+        // A pair cannot loop over an Eloquent model (it prints the model's JSON instead), so it gets
+        // the array: prices as strings, the entry's id, title, slug and url, and the customer.
+        // A variable keeps the model, whose relations and accessors (rate, extras, childs...)
+        // Antlers reads lazily.
+        return $this->isPair ? $reservation->toArray() : $reservation;
     }
 
     /**
@@ -90,7 +94,8 @@ class Resrv extends Tags
         }
 
         try {
-            $resrvEntry = ResrvEntry::whereItemId($entryId);
+            // Resrv data lives on the origin entry; a localization's id has no row of its own.
+            $resrvEntry = ResrvEntry::whereItemId($this->getDefaultSiteEntry($entryId)->id());
         } catch (\Exception $e) {
             return throw new \Exception('Resrv Tag error: Entry not found for ID: '.$entryId);
         }

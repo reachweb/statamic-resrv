@@ -493,7 +493,7 @@ class Availability extends Model implements AvailabilityContract
                 continue;
             }
 
-            if ($populated = $this->populateAvailability($result, $rate->title, rateId: $rate->id, rate: $rate)) {
+            if ($populated = $this->populateAvailability($result, rateId: $rate->id, rate: $rate)) {
                 $availability->put($rate->id, $populated);
 
                 if ($firstOnly) {
@@ -587,7 +587,7 @@ class Availability extends Model implements AvailabilityContract
         return false;
     }
 
-    protected function populateAvailability($results, $label = null, ?int $rateId = null, ?Rate $rate = null, ?array $prefetchedPricing = null): ?Collection
+    protected function populateAvailability($results, ?int $rateId = null, ?Rate $rate = null, ?array $prefetchedPricing = null): ?Collection
     {
         $effectiveRateId = $rateId ?? $this->rateId ?? $results->rate_id;
 
@@ -602,7 +602,7 @@ class Availability extends Model implements AvailabilityContract
             'original_price' => $prices['originalPrice']?->format(),
             'payment' => $this->calculatePayment($prices['reservationPrice'])->format(),
             'rate_id' => $effectiveRateId,
-            'rateLabel' => $label,
+            'rateLabel' => $rate?->title,
             'cancellation_policy' => $this->resolveCancellationPolicyData($rate, $effectiveRateId),
         ]);
     }

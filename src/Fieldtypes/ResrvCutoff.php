@@ -2,11 +2,14 @@
 
 namespace Reach\StatamicResrv\Fieldtypes;
 
+use Reach\StatamicResrv\Fieldtypes\Concerns\UsesRootEntryId;
 use Reach\StatamicResrv\Models\Entry;
 use Statamic\Fields\Fieldtype;
 
 class ResrvCutoff extends Fieldtype
 {
+    use UsesRootEntryId;
+
     protected $icon = 'time';
 
     public function augment($value)
@@ -20,7 +23,7 @@ class ResrvCutoff extends Fieldtype
         }
 
         try {
-            $resrvEntry = Entry::whereItemId($this->field->parent()->id());
+            $resrvEntry = Entry::whereItemId($this->rootEntryId());
 
             return $resrvEntry->getCutoffRules();
         } catch (\Exception $e) {

@@ -4,9 +4,12 @@ namespace Reach\StatamicResrv\Tests\Unit;
 
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Config;
+use Livewire\Livewire;
 use Reach\StatamicResrv\Enums\ReservationStatus;
+use Reach\StatamicResrv\Livewire\AvailabilitySearch;
 use Reach\StatamicResrv\Models\Customer;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
+use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Tags\Resrv;
 use Reach\StatamicResrv\Tests\CreatesEntries;
@@ -42,7 +45,7 @@ class ResrvTagTest extends TestCase
     public function test_search_json_html_escapes_session_values()
     {
         // Antlers does not escape tag output, so the JSON itself must be safe to embed.
-        session(['resrv_search' => ['date_start' => '</script><script>alert(1)</script>']]);
+        session(['resrv-search' => ['dates' => ['date_start' => '</script><script>alert(1)</script>']]]);
 
         $output = $this->tag->searchJson();
 
@@ -50,7 +53,30 @@ class ResrvTagTest extends TestCase
         // hex-escaped (\uXXXX), not stripped — so a JS consumer still gets the real value.
         $this->assertStringNotContainsString('<', $output);
         $this->assertStringNotContainsString('>', $output);
-        $this->assertEquals('</script><script>alert(1)</script>', json_decode($output, true)['date_start']);
+        $this->assertEquals('</script><script>alert(1)</script>', json_decode($output, true)['dates']['date_start']);
+    }
+
+    public function test_search_json_prints_the_search_the_search_bar_saved()
+    {
+        // The search bar saves its form object under 'resrv-search'.
+        Livewire::test(AvailabilitySearch::class)
+            ->set('data.customer.adults', 2)
+            ->set('data.quantity', 2)
+            ->set('data.dates', [
+                'date_start' => '2030-06-01',
+                'date_end' => '2030-06-03',
+            ]);
+
+        $search = json_decode($this->tag->searchJson(), true);
+
+        $this->assertEquals(['date_start' => '2030-06-01', 'date_end' => '2030-06-03'], $search['dates']);
+        $this->assertSame(2, $search['quantity']);
+        $this->assertSame(['adults' => 2], $search['customer']);
+    }
+
+    public function test_search_json_prints_an_empty_list_without_a_search()
+    {
+        $this->assertSame('[]', $this->tag->searchJson());
     }
 
     public function test_reservation_from_uri_returns_404_when_customer_is_null()
@@ -91,6 +117,36 @@ class ResrvTagTest extends TestCase
 
         $reservation = $this->tag->reservationFromUri();
         $this->assertEquals('TEST02', $reservation->reference);
+    }
+
+    public function test_reservation_from_uri_renders_in_antlers()
+    {
+        $customer = Customer::factory()->create(['email' => 'render@example.com']);
+        $rate = Rate::forEntry($this->entry->id())->first();
+        $rate->update(['title' => 'Sea View']);
+
+        $reservation = Reservation::factory()->create([
+            'item_id' => $this->entry->id(),
+            'status' => ReservationStatus::CONFIRMED,
+            'reference' => 'RENDER01',
+            'customer_id' => $customer->id,
+            'rate_id' => $rate->id,
+            'price' => '150.50',
+        ]);
+
+        // A real page render: the tag is used as a pair and assigned to a variable, which also
+        // reaches the reservation's relations.
+        $this->withFakeViews();
+        $this->viewShouldReturnRaw('layout', '{{ template_content }}');
+        $this->viewShouldReturnRaw('default', implode('', [
+            '{{ resrv:reservation_from_uri }}[{{ reference }}|{{ price }}|{{ entry:title }}]{{ /resrv:reservation_from_uri }}',
+            '{{ booking = {resrv:reservation_from_uri} }}[{{ booking:reference }}|{{ booking:rate:title }}]',
+        ]));
+
+        $this->get($this->entry->absoluteUrl().'?ref=RENDER01&hash='.$reservation->customerLookupHash())
+            ->assertOk()
+            ->assertSee('[RENDER01|150.50|'.$this->entry->get('title').']', false)
+            ->assertSee('[RENDER01|Sea View]', false);
     }
 
     public function test_reservation_from_uri_accepts_reference_longer_than_10_chars()

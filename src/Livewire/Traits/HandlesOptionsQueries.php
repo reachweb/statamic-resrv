@@ -2,6 +2,7 @@
 
 namespace Reach\StatamicResrv\Livewire\Traits;
 
+use Reach\StatamicResrv\Livewire\AvailabilityMultiResults;
 use Reach\StatamicResrv\Support\BookingSession;
 
 trait HandlesOptionsQueries
@@ -24,6 +25,6 @@ trait HandlesOptionsQueries
             return null;
         }
 
-        return app(BookingSession::class)->cart($this->entryId) ?: null;
+        return AvailabilityMultiResults::bookableSelections(app(BookingSession::class)->cart($this->entryId)) ?: null;
     }
 }

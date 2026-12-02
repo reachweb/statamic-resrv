@@ -48,9 +48,10 @@
                         <span class="w-6 text-center text-sm font-medium" dusk="multi-rate-quantity-{{ $rateId }}">{{ $rateQuantities[$rateId] ?? 0 }}</span>
                         <button
                             type="button"
-                            class="w-8 h-8 flex items-center justify-center rounded-full border border-gray-300 hover:bg-gray-200 text-sm font-medium"
+                            class="w-8 h-8 flex items-center justify-center rounded-full border border-gray-300 hover:bg-gray-200 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                             dusk="multi-rate-increase-{{ $rateId }}"
                             wire:click="updateRateQuantity({{ $rateId }}, {{ ($rateQuantities[$rateId] ?? 0) + 1 }})"
+                            @disabled(($rateQuantities[$rateId] ?? 0) >= config('resrv-config.maximum_quantity'))
                         >+</button>
                     </div>
                 </div>

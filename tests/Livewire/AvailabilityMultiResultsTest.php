@@ -138,6 +138,111 @@ class AvailabilityMultiResultsTest extends TestCase
             ->assertSet("rateQuantities.{$rateId}", 0);
     }
 
+    public function test_quantity_cannot_go_above_the_maximum()
+    {
+        Config::set('resrv-config.maximum_quantity', 3);
+
+        [$entryId, $adultsRate] = $this->createMultiRateEntry(available: 10);
+
+        $component = Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId])
+            ->dispatch('availability-search-updated', $this->searchPayload())
+            ->call('updateRateQuantity', $adultsRate->id, 2);
+
+        $this->assertFalse($this->increaseButtonIsDisabled($component->html(), $adultsRate->id));
+
+        $component->call('updateRateQuantity', $adultsRate->id, 5)
+            ->assertSet("rateQuantities.{$adultsRate->id}", 3);
+
+        $this->assertTrue($this->increaseButtonIsDisabled($component->html(), $adultsRate->id));
+    }
+
+    public function test_add_selections_rejects_a_rate_quantity_above_the_maximum()
+    {
+        Config::set('resrv-config.maximum_quantity', 3);
+
+        [$entryId, $adultsRate] = $this->createMultiRateEntry(available: 10);
+
+        $extra = ResrvExtra::factory()->create();
+        ResrvEntry::whereItemId($entryId)->extras()->attach($extra->id);
+
+        // rateQuantities is public, so the client can send a quantity past updateRateQuantity().
+        Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId])
+            ->dispatch('availability-search-updated', $this->searchPayload())
+            ->set("rateQuantities.{$adultsRate->id}", 4)
+            ->call('addSelections')
+            ->assertHasErrors('availability')
+            ->assertSet('selections', []);
+
+        // The cart's Extras price every line; one over the maximum made them throw while rendering.
+        Livewire::test(Extras::class, ['entryId' => $entryId, 'useMultiSelections' => true])
+            ->assertOk();
+    }
+
+    public function test_a_saved_cart_line_above_the_maximum_is_dropped()
+    {
+        Config::set('resrv-config.maximum_quantity', 3);
+
+        [$entryId, $adultsRate, $childrenRate] = $this->createMultiRateEntry(available: 10);
+
+        $extra = ResrvExtra::factory()->create();
+        ResrvEntry::whereItemId($entryId)->extras()->attach($extra->id);
+
+        // A cart saved before the cap, or before the maximum was lowered.
+        $line = [
+            'date_start' => $this->date->toISOString(),
+            'date_end' => $this->date->copy()->add(2, 'day')->toISOString(),
+            'price' => '100.00',
+        ];
+        session([
+            'resrv-multi-selections' => [
+                [...$line, 'rate_id' => $adultsRate->id, 'quantity' => 4, 'rate_label' => 'Adults'],
+                [...$line, 'rate_id' => $childrenRate->id, 'quantity' => 1, 'rate_label' => 'Children'],
+            ],
+            AvailabilityMultiResults::CART_OWNER_SESSION_KEY => $entryId,
+        ]);
+
+        // The page's Extras mount before the results save their cleaned cart, so they read the
+        // session as it was: both must leave the line out.
+        Livewire::test(Extras::class, ['entryId' => $entryId, 'useMultiSelections' => true])
+            ->assertOk();
+
+        $selections = Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId])
+            ->get('selections');
+
+        $this->assertSame([$childrenRate->id], array_column($selections, 'rate_id'));
+    }
+
+    public function test_a_cart_line_the_client_raises_above_the_maximum_is_dropped()
+    {
+        Config::set('resrv-config.maximum_quantity', 3);
+
+        [$entryId, $adultsRate] = $this->createMultiRateEntry(available: 10);
+
+        $extra = ResrvExtra::factory()->create();
+        ResrvEntry::whereItemId($entryId)->extras()->attach($extra->id);
+
+        Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId])
+            ->dispatch('availability-search-updated', $this->searchPayload())
+            ->call('updateRateQuantity', $adultsRate->id, 1)
+            ->call('addSelections')
+            ->set('selections.0.quantity', 40)
+            ->assertSet('selections', []);
+
+        $this->assertEmpty(session('resrv-multi-selections'));
+        $this->assertNull(session(AvailabilityMultiResults::CART_OWNER_SESSION_KEY));
+
+        Livewire::test(Extras::class, ['entryId' => $entryId, 'useMultiSelections' => true])
+            ->assertOk();
+    }
+
+    protected function increaseButtonIsDisabled(string $html, int $rateId): bool
+    {
+        preg_match('/<button[^>]*dusk="multi-rate-increase-'.$rateId.'"[^>]*>/s', $html, $button);
+
+        // The attribute, not the disabled: utility classes.
+        return (bool) preg_match('/\sdisabled(?=[\s=>])/', $button[0]);
+    }
+
     public function test_add_selections_creates_cart_items()
     {
         [$entryId, $rates] = $this->getEntryAndRates();

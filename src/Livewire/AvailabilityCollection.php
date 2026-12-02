@@ -301,8 +301,8 @@ class AvailabilityCollection extends Component
     }
 
     /**
-     * Rate id => label map for the rates in the current rows, resolved in one query
-     * (the batched availability rows carry no labels).
+     * Rate id => label map for the rates in the current rows: overrideRates when given,
+     * otherwise the rate titles, resolved in one query.
      */
     #[Computed]
     public function rateLabels(): array
