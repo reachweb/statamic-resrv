@@ -360,7 +360,7 @@ class ManualReservationCreator
     {
         $stashed = [];
 
-        foreach (['resrv_coupon', 'resrv-search'] as $key) {
+        foreach (['resrv_coupon', BookingSession::SEARCH] as $key) {
             if (session()->has($key)) {
                 $stashed[$key] = session($key);
                 session()->forget($key);

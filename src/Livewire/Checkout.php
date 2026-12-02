@@ -31,6 +31,7 @@ use Reach\StatamicResrv\Models\Extra;
 use Reach\StatamicResrv\Models\Option;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 
 class Checkout extends Component
 {
@@ -134,22 +135,15 @@ class Checkout extends Component
 
     public function initializeExtrasAndOptions(): void
     {
-        // When extras step is disabled, load from session if available
-        if ($this->enableExtrasStep === false) {
-            if (session()->has('resrv-extras')) {
-                $this->enabledExtras->fill(session('resrv-extras'));
-            } else {
-                $this->enabledExtras->extras = collect();
-            }
-            if (session()->has('resrv-options')) {
-                $this->enabledOptions->fill(session('resrv-options'));
-            } else {
-                $this->enabledOptions->options = collect();
-            }
+        // When extras step is disabled, book the selection made next to the results. A reservation
+        // that failed to load has no entry to read it for, and shows an error instead.
+        if ($this->enableExtrasStep === false && ! $this->reservationError) {
+            $session = app(BookingSession::class);
 
-            if (! $this->reservationError) {
-                $this->repriceEnabledAddons();
-            }
+            $this->enabledExtras->extras = collect($session->extras($this->reservation->item_id));
+            $this->enabledOptions->options = collect($session->options($this->reservation->item_id));
+
+            $this->repriceEnabledAddons();
         } else {
             $this->enabledExtras->extras = collect();
             $this->enabledOptions->options = collect();
@@ -158,13 +152,13 @@ class Checkout extends Component
 
     /**
      * Re-price the session-carried extras/options against the actual reservation before
-     * anything consumes them. Several components persist the shared 'resrv-extras' /
-     * 'resrv-options' session keys on every Livewire dehydrate, so the stored prices can
-     * be a stale snapshot (e.g. extras priced at a previous search quantity after a
-     * multi-cart selection changed it) — trusting them makes validateTotal() throw
-     * ReservationDriftException on mount with no way for the customer to recover.
-     * A selection the entry can't book is left as it is, so that validation reports it
-     * rather than the selection silently un-booking itself.
+     * anything consumes them. The Extras and Options components priced the selection for the
+     * page it was made on, which need not be the booking: a rate card booked from the
+     * all-rates listing, a customised results view without the resolved rate, a cart changed
+     * since. Trusting those amounts makes validateTotal() throw ReservationDriftException on
+     * mount with no way for the customer to recover. A selection the entry can't book is left
+     * as it is, so that validation reports it rather than the selection silently un-booking
+     * itself.
      */
     protected function repriceEnabledAddons(): void
     {

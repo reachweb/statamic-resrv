@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Reach\StatamicResrv\Events\ReservationCreated;
 use Reach\StatamicResrv\Exceptions\AvailabilityException;
 use Reach\StatamicResrv\Exceptions\ReservationException;
@@ -27,6 +28,7 @@ use Reach\StatamicResrv\Models\Option;
 use Reach\StatamicResrv\Models\OptionValue;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\TestCase;
 use Statamic\Entries\Entry;
@@ -1058,7 +1060,7 @@ class AvailabilityMultiResultsTest extends TestCase
 
     /**
      * A selected extra deleted in the CP while it sits in the cart keeps its stored price when the
-     * cart changes (like AvailabilityResults::repriceEnabledAddons()); the checkout then rejects it
+     * cart changes, as AddonQuote::price() leaves a row it can't book; the checkout then rejects it
      * with an explicit extras error instead of the re-pricing fataling on the missing model.
      */
     public function test_reprice_keeps_the_stored_price_of_an_extra_deleted_after_selection()
@@ -1321,6 +1323,82 @@ class AvailabilityMultiResultsTest extends TestCase
         $component->call('removeSelection', 0);
 
         $this->assertTrue($component->get('enabledExtras.extras')->isEmpty());
+    }
+
+    public static function cartEmptyingCalls(): array
+    {
+        return [
+            'clear the cart' => ['clearSelections', []],
+            'remove its last line' => ['removeSelection', [0]],
+        ];
+    }
+
+    /**
+     * The browser sends the cart panel's Extras and Options in the same request as the action
+     * that empties the cart, because their #[Reactive] prop binds them to it. The add-ons they
+     * saved must stay forgotten, or the next cart line starts with them selected.
+     */
+    #[DataProvider('cartEmptyingCalls')]
+    public function test_emptying_the_cart_forgets_the_addons_its_panel_saved(string $method, array $params)
+    {
+        [$entryId, $adultsRate] = $this->createMultiRateEntry();
+
+        $extra = ResrvExtra::factory()->create();
+        ResrvEntry::whereItemId($entryId)->extras()->attach($extra->id);
+
+        $option = Option::factory()
+            ->notRequired()
+            ->has(OptionValue::factory(), 'values')
+            ->create(['item_id' => $entryId]);
+
+        $parent = Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId, 'showExtras' => true, 'showOptions' => true])
+            ->dispatch('availability-search-updated', $this->searchPayload())
+            ->call('updateRateQuantity', $adultsRate->id, 1)
+            ->call('addSelections');
+
+        // The visitor picks an extra and an option in the cart panel, each in its own request.
+        [$extras] = $this->postLivewireUpdate([$this->snapshotOf($parent->html(), 'extras'), 'toggleExtra', [$extra->id]]);
+        [$options] = $this->postLivewireUpdate([$this->snapshotOf($parent->html(), 'options'), 'selectOption', [$option->id, $option->values->first()->id]]);
+
+        $session = app(BookingSession::class);
+        $this->assertNotEmpty($session->extras($entryId));
+        $this->assertNotEmpty($session->options($entryId));
+
+        $this->postLivewireUpdate(
+            [$parent->snapshot, $method, $params],
+            [json_decode($extras['snapshot'], true), '$commit', []],
+            [json_decode($options['snapshot'], true), '$commit', []],
+        );
+
+        $this->assertSame([], $session->cart($entryId));
+        $this->assertSame([], $session->extras($entryId));
+        $this->assertSame([], $session->options($entryId));
+    }
+
+    protected function snapshotOf(string $html, string $component): array
+    {
+        $this->assertSame(1, preg_match('/wire:snapshot="([^"]+)"[^>]*wire:name="'.$component.'"/', $html, $match));
+
+        return json_decode(htmlspecialchars_decode($match[1], ENT_QUOTES), true);
+    }
+
+    /** Post one Livewire update request, as the browser bundles it: [snapshot, method, params] per component. */
+    protected function postLivewireUpdate(array ...$commits): array
+    {
+        app('livewire')->flushState();
+
+        $response = $this->withoutMiddleware()
+            ->withHeaders(['X-Livewire' => 'true'])
+            ->post(app('livewire')->getUpdateUri(), ['components' => array_map(fn ($commit) => [
+                'snapshot' => json_encode($commit[0]),
+                'updates' => [],
+                'calls' => [['method' => $commit[1], 'params' => $commit[2], 'metadata' => []]],
+            ], $commits)])
+            ->assertOk();
+
+        app('livewire')->flushState();
+
+        return $response->json('components');
     }
 
     // --- Fix 2: Reject total quantity exceeding maximum_quantity ---
@@ -1592,7 +1670,7 @@ class AvailabilityMultiResultsTest extends TestCase
      */
     public function test_selections_preserved_when_remounting_same_entry()
     {
-        [$entryId, $adultsRate] = $this->createMultiRateEntry();
+        [$entryId, $adultsRate, $childrenRate] = $this->createMultiRateEntry();
 
         // Mount, add a selection — this persists the cart in the session and
         // marks the cart owner.
@@ -1611,6 +1689,18 @@ class AvailabilityMultiResultsTest extends TestCase
         $this->assertCount(1, $componentB->get('selections'));
         $this->assertEquals($adultsRate->id, $componentB->get('selections.0.rate_id'));
         $this->assertEquals(2, $componentB->get('selections.0.quantity'));
+
+        // Removing a line from a two-line cart saves the line that is left.
+        $componentB->dispatch('availability-search-updated', $this->searchPayload())
+            ->call('updateRateQuantity', $childrenRate->id, 1)
+            ->call('addSelections')
+            ->assertCount('selections', 2)
+            ->call('removeSelection', 0);
+
+        $componentC = Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId]);
+
+        $this->assertCount(1, $componentC->get('selections'));
+        $this->assertEquals($childrenRate->id, $componentC->get('selections.0.rate_id'));
     }
 
     public function test_checkout_preserves_session_addons_for_checkout_to_consume()
@@ -1639,23 +1729,11 @@ class AvailabilityMultiResultsTest extends TestCase
             ->call('updateRateQuantity', $adultsRate->id, 1)
             ->call('addSelections');
 
-        $component->dispatch('extras-updated', [[
-            'id' => $extra->id,
-            'price' => '9.30',
-            'name' => $extra->name,
-            'quantity' => 1,
-        ]]);
-
-        $component->dispatch('options-updated', [[
-            'id' => $option->id,
-            'value' => $value->id,
-            'price' => '45.50',
-            'optionName' => $option->name,
-            'valueName' => $value->name,
-        ]]);
-
-        $this->assertTrue($component->get('enabledExtras.extras')->isNotEmpty());
-        $this->assertTrue($component->get('enabledOptions.options')->isNotEmpty());
+        // The Extras and Options children own the selection and save it to the session.
+        Livewire::test(Extras::class, ['entryId' => $entryId, 'useMultiSelections' => true])
+            ->call('toggleExtra', $extra->id);
+        Livewire::test(Options::class, ['entryId' => $entryId, 'useMultiSelections' => true])
+            ->call('selectOption', $option->id, $value->id);
 
         $component->call('checkout');
 
@@ -1666,20 +1744,16 @@ class AvailabilityMultiResultsTest extends TestCase
 
         // But the session-backed add-ons survive past checkout() so the
         // Checkout component can copy them onto the reservation.
-        $this->assertNotEmpty(session('resrv-extras'));
-        $this->assertNotEmpty(session('resrv-options'));
+        $this->assertArrayHasKey($extra->id, app(BookingSession::class)->extras($entryId));
+        $this->assertArrayHasKey($option->id, app(BookingSession::class)->options($entryId));
     }
 
     public function test_checkout_reprices_stale_session_extras_instead_of_throwing_drift()
     {
-        // Multiple components persist the shared 'resrv-extras' session key on every
-        // Livewire dehydrate (AvailabilityMultiResults, Extras, AvailabilityResults).
-        // When a parent action re-prices the extras against the cart, the Extras child
-        // rides along in the same request (Reactive $errors prop) and its stale snapshot
-        // dehydrates last, clobbering the fresh prices. Checkout must therefore re-price
-        // the session-carried extras against the actual reservation instead of trusting
-        // them — otherwise validateTotal() throws ReservationDriftException on mount and
-        // the customer dead-ends.
+        // The Extras child saves the prices it derived for the page the selection was made on,
+        // which need not be the booking's. Checkout must therefore re-price the session-carried
+        // extras against the actual reservation instead of trusting them — otherwise
+        // validateTotal() throws ReservationDriftException on mount and the customer dead-ends.
         $this->createCheckoutEntry();
 
         [$entryId, $adultsRate] = $this->createMultiRateEntry();
@@ -1703,13 +1777,13 @@ class AvailabilityMultiResultsTest extends TestCase
 
         $component->call('checkout');
 
-        // Simulate the stale child snapshot overwriting the session after the parent's
-        // fresh write: the extra is priced at the search quantity (1), not the cart's (2).
-        $sessionExtras = session('resrv-extras');
-        $sessionExtras['extras'] = collect($sessionExtras['extras'])->map(
-            fn ($sessionExtra) => array_merge($sessionExtra, ['price' => '9.30'])
-        )->all();
-        session(['resrv-extras' => $sessionExtras]);
+        // A stale selection: the extra priced at the search quantity (1), not the cart's (2).
+        session([BookingSession::EXTRAS => ['entry' => $entryId, 'extras' => [$extra->id => [
+            'id' => $extra->id,
+            'price' => '9.30',
+            'name' => $extra->name,
+            'quantity' => 1,
+        ]]]]);
 
         $checkout = Livewire::test(Checkout::class, ['enableExtrasStep' => false]);
 
@@ -1743,12 +1817,13 @@ class AvailabilityMultiResultsTest extends TestCase
                 'quantity' => 1,
             ]]);
 
-        // Plant a stale snapshot in the shared session key (price computed at quantity 1).
-        $sessionExtras = session('resrv-extras');
-        $sessionExtras['extras'] = collect($sessionExtras['extras'])->map(
-            fn ($sessionExtra) => array_merge($sessionExtra, ['price' => '9.30'])
-        )->all();
-        session(['resrv-extras' => $sessionExtras]);
+        // Plant a stale selection in the session (price computed at quantity 1).
+        session([BookingSession::EXTRAS => ['entry' => $entryId, 'extras' => [$extra->id => [
+            'id' => $extra->id,
+            'price' => '9.30',
+            'name' => $extra->name,
+            'quantity' => 1,
+        ]]]]);
 
         // Mounting the Extras child must re-derive the enabled prices for the current cart
         // (4.65 × 2 days × qty 2 = 18.60) instead of trusting the session snapshot.
@@ -1771,18 +1846,12 @@ class AvailabilityMultiResultsTest extends TestCase
         $parent = Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId])
             ->dispatch('availability-search-updated', $this->searchPayload())
             ->call('updateRateQuantity', $adultsRate->id, 1)
-            ->call('addSelections')
-            ->dispatch('extras-updated', [[
-                'id' => $extra->id,
-                'price' => '9.30',
-                'name' => $extra->name,
-                'quantity' => 1,
-            ]]);
+            ->call('addSelections');
 
         $extrasComponent = Livewire::test(Extras::class, [
             'entryId' => $entryId,
             'useMultiSelections' => true,
-        ]);
+        ])->call('toggleExtra', $extra->id);
 
         $this->assertEquals('9.30', $extrasComponent->get('enabledExtras.extras')->first()['price']);
 
@@ -1795,6 +1864,63 @@ class AvailabilityMultiResultsTest extends TestCase
         $extrasComponent->dispatch('multi-selections-updated');
 
         $this->assertEquals('18.60', $extrasComponent->get('enabledExtras.extras')->first()['price']);
+    }
+
+    /**
+     * Adding the first selection renders the cart's Extras child in the same request. It must
+     * price the extras for that cart (4.65 a night × 2 nights × 2 units = 18.60), not for the
+     * search (9.30), so the cart has to be in the session before the child renders.
+     */
+    public function test_extras_rendered_with_the_first_selection_are_priced_for_the_cart()
+    {
+        [$entryId, $adultsRate] = $this->createMultiRateEntry();
+
+        $extra = ResrvExtra::factory()->create();
+        ResrvEntry::whereItemId($entryId)->extras()->attach($extra->id);
+
+        Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId, 'showExtras' => true])
+            ->dispatch('availability-search-updated', $this->searchPayload())
+            ->assertDontSeeHtml('wire:name="extras"')
+            ->call('updateRateQuantity', $adultsRate->id, 2)
+            ->call('addSelections')
+            ->assertSeeHtml('wire:name="extras"')
+            ->assertSee('18.60')
+            ->assertDontSee('9.30');
+    }
+
+    public function test_options_component_reprices_its_selection_when_selections_change()
+    {
+        [$entryId, $adultsRate] = $this->createMultiRateEntry();
+
+        $option = Option::factory()
+            ->notRequired()
+            ->has(OptionValue::factory(), 'values')
+            ->create(['item_id' => $entryId]);
+        $value = $option->values->first();
+
+        $parent = Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId])
+            ->dispatch('availability-search-updated', $this->searchPayload())
+            ->call('updateRateQuantity', $adultsRate->id, 1)
+            ->call('addSelections');
+
+        $options = Livewire::test(Options::class, [
+            'entryId' => $entryId,
+            'useMultiSelections' => true,
+        ])->call('selectOption', $option->id, $value->id);
+
+        // 22.75 a night for two nights.
+        $this->assertEquals('45.50', $options->get('enabledOptions.options')->get($option->id)['price']);
+
+        // A second quantity-1 line over the same nights doubles it. The child prices the
+        // selection the checkout books, so it re-prices instead of keeping 45.50.
+        $parent->call('updateRateQuantity', $adultsRate->id, 1)
+            ->call('addSelections');
+
+        $options->dispatch('multi-selections-updated')
+            ->assertDispatched('options-updated');
+
+        $this->assertEquals('91.00', $options->get('enabledOptions.options')->get($option->id)['price']);
+        $this->assertEquals('91.00', app(BookingSession::class)->options($entryId)[$option->id]['price']);
     }
 
     public function test_next_multi_results_visit_clears_stale_session_addons()
@@ -1810,28 +1936,29 @@ class AvailabilityMultiResultsTest extends TestCase
         $extra = ResrvExtra::factory()->create();
         ResrvEntry::whereItemId($entryId)->extras()->attach($extra->id);
 
-        Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId])
+        $cart = Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId])
             ->dispatch('availability-search-updated', $this->searchPayload())
             ->call('updateRateQuantity', $adultsRate->id, 1)
-            ->call('addSelections')
-            ->dispatch('extras-updated', [[
-                'id' => $extra->id,
-                'price' => '9.30',
-                'name' => $extra->name,
-                'quantity' => 1,
-            ]])
-            ->call('checkout');
+            ->call('addSelections');
+
+        Livewire::test(Extras::class, ['entryId' => $entryId, 'useMultiSelections' => true])
+            ->call('toggleExtra', $extra->id);
+
+        $cart->call('checkout');
 
         // Sanity: session add-ons survived checkout() (covered by the previous test).
-        $this->assertNotEmpty(session('resrv-extras'));
+        $this->assertNotEmpty(app(BookingSession::class)->extras($entryId));
 
         // Now simulate the user revisiting the multi-results page. mount()
-        // sees no cart owner and wipes the stale session state.
+        // sees no cart owner and wipes the stale session state: no Extras or
+        // Options child renders without a cart to do it.
         $next = Livewire::test(AvailabilityMultiResults::class, ['entry' => $entryId]);
 
         $this->assertEmpty($next->get('selections'));
         $this->assertTrue($next->get('enabledExtras.extras')->isEmpty());
         $this->assertTrue($next->get('enabledOptions.options')->isEmpty());
+        $this->assertNull(session(BookingSession::EXTRAS));
+        $this->assertNull(session(BookingSession::OPTIONS));
     }
 
     public function test_extras_ignore_multi_selections_for_unrelated_entry()

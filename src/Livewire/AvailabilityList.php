@@ -7,8 +7,8 @@ use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Component;
-use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Statamic\Entries\Entry;
 use Statamic\Support\Traits\Hookable;
@@ -25,7 +25,6 @@ class AvailabilityList extends Component
     #[Locked]
     public string $entryId;
 
-    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     #[Locked]
@@ -57,8 +56,8 @@ class AvailabilityList extends Component
             $this->view = 'availability-list-by-date';
         }
 
-        if (session()->has('resrv-search')) {
-            $this->availabilitySearchChanged(session('resrv-search'));
+        if ($search = app(BookingSession::class)->search()) {
+            $this->availabilitySearchChanged($search);
         }
 
         $this->runHooks('init');

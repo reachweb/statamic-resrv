@@ -8,13 +8,13 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Reactive;
 use Livewire\Component;
-use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledExtras;
 use Reach\StatamicResrv\Livewire\Traits\HandlesExtrasQueries;
 use Reach\StatamicResrv\Livewire\Traits\HandlesStatamicQueries;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 
 class Extras extends Component
 {
@@ -23,7 +23,6 @@ class Extras extends Component
 
     public string $view = 'extras';
 
-    #[SessionForm('resrv-extras')]
     public EnabledExtras $enabledExtras;
 
     #[Locked]
@@ -65,6 +64,14 @@ class Extras extends Component
     #[Locked]
     public ?int $effectiveRateId = null;
 
+    /**
+     * The Livewire id of the results component that rendered this child, set by the results view.
+     * The child follows only that component's 'availability-results-updated' events. Without it, as
+     * from a results view published before v6.7.0, it follows any results component of its entry.
+     */
+    #[Locked]
+    public ?string $resultsId = null;
+
     public function mount()
     {
         if (! isset($this->reservation) && ! $this->entryId) {
@@ -76,21 +83,32 @@ class Extras extends Component
             'required' => collect(),
         ]);
 
-        if (session()->has('resrv-extras')) {
-            $this->enabledExtras->fill(session('resrv-extras'));
-            // Several components persist this shared session key on every Livewire
-            // dehydrate, so the stored prices can be a stale snapshot (e.g. computed
-            // for a previous search or cart state). Keep the selection but re-derive
-            // the prices for the current context before broadcasting them.
+        $this->enabledExtras->extras = collect(app(BookingSession::class)->extras($this->addonOwner()));
+
+        if ($this->enabledExtras->extras->isNotEmpty()) {
+            // The stored prices belong to the page the selection was made on (another search,
+            // a cart, or a reservation). Keep the selection but re-derive the prices for the
+            // current context before broadcasting them.
             if ($this->canPriceSelection()) {
                 $this->repriceSelection();
             }
             $this->dispatchExtrasUpdated();
-        } else {
-            $this->enabledExtras->extras = collect();
         }
 
         $this->updateExtraConditions();
+    }
+
+    /** Extras owns the selection: it saves it for its entry after every request. */
+    public function dehydrate(): void
+    {
+        // A cart panel's Extras still runs in the request that empties the cart: its #[Reactive]
+        // prop bundles it with the parent's clearSelections() or removeSelection(), which forgot
+        // the add-ons. Saving its selection then would bring them back.
+        if ($this->useMultiSelections && $this->getMultiSelectionsFromSession() === null) {
+            return;
+        }
+
+        app(BookingSession::class)->putExtras($this->addonOwner(), $this->enabledExtras->extras);
     }
 
     #[Computed]
@@ -249,22 +267,17 @@ class Extras extends Component
         }
     }
 
-    #[On('extras-coupon-changed'), On('availability-search-updated')]
+    /** The checkout's coupon changed, and with it the reservation's extra prices. */
+    #[On('extras-coupon-changed')]
     public function updateOnChange(): void
     {
-        $this->data->reset();
-
-        if (session()->has('resrv-search')) {
-            $this->data->fill(session('resrv-search'));
-        }
-
         // Clear the cache
         unset($this->extras);
         unset($this->frontendExtras);
 
-        // Keep the last derived prices when the new search cannot be priced (see
-        // canPriceSelection()); the next real search re-prices them. A reservation prices from
-        // its own dates, so a coupon change on the checkout page always re-prices.
+        // A reservation prices from its own dates, so a coupon change on the checkout page always
+        // re-prices. Anywhere else, keep the last derived prices when the search cannot be priced
+        // (see canPriceSelection()).
         if (! $this->canPriceSelection()) {
             return;
         }
@@ -278,8 +291,8 @@ class Extras extends Component
     /**
      * Whether the current context can price the selection. A reservation and a cart carry their
      * own dates; a search needs some: pricing a dateless one (the calendar's clear button, a
-     * page rendered before any search) would store per-day extras at 0.00 (duration 0) in the
-     * shared session, and the checkout would trust that amount.
+     * page rendered before any search) would show and save per-day extras at 0.00 (duration 0).
+     * The checkout re-prices the selection for the booking, so it never books that amount.
      */
     protected function canPriceSelection(): bool
     {
@@ -289,33 +302,55 @@ class Extras extends Component
     }
 
     /**
-     * The results component resolved the rate the current search will book. Re-price the list
-     * and the selection when it differs from the one in use; a search change already re-priced
-     * under the previous rate, so an unchanged rate is a no-op. Payload-less dispatches (failed
-     * searches, other results components) are ignored.
+     * The results component that rendered this child searched: it sends the search as it reconciled
+     * it for this entry and the rate that search will book. Price with those, not the search bar's
+     * copy in the session, which may still carry a rate the results dropped. Re-price the list and
+     * the selection when either changed. Ignored: dispatches without a search (lists, collections,
+     * multi-results, search bars), and those from any other results component on the page, even one
+     * for this entry such as a nearby-dates list (see $resultsId). A search without a resolved rate
+     * keeps the last one.
      */
     #[On('availability-results-updated')]
-    public function updateEffectiveRate($rateId = null): void
+    public function updateEffectiveRate($rateId = null, $search = null, $entryId = null, $resultsId = null): void
     {
-        if (isset($this->reservation) || $this->getMultiSelectionsFromSession() !== null) {
+        $fromOwnResults = $this->resultsId !== null ? $resultsId === $this->resultsId : $entryId === $this->entryId;
+
+        if (! is_array($search) || ! $fromOwnResults || isset($this->reservation) || $this->getMultiSelectionsFromSession() !== null) {
             return;
         }
 
-        $rateId = is_numeric($rateId) ? (int) $rateId : null;
+        $current = [$this->data->toArray(), $this->effectiveRateId];
 
-        if ($rateId === null || $rateId === $this->effectiveRateId) {
-            return;
+        $this->data->reset();
+        $this->data->fill($search);
+
+        if (is_numeric($rateId)) {
+            $this->effectiveRateId = (int) $rateId;
         }
 
-        $this->effectiveRateId = $rateId;
+        if ([$this->data->toArray(), $this->effectiveRateId] == $current) {
+            return;
+        }
 
         unset($this->extras);
         unset($this->frontendExtras);
+
+        // Keep the last derived prices when the new search cannot be priced (see
+        // canPriceSelection()); the next real search re-prices them.
+        if (! $this->canPriceSelection()) {
+            return;
+        }
 
         if ($this->enabledExtras->extras->count() !== 0) {
             $this->repriceSelection();
             $this->dispatchExtrasUpdated();
         }
+    }
+
+    /** The entry the selection belongs to: the reservation's on the checkout page, else the results page's. */
+    protected function addonOwner(): string
+    {
+        return $this->reservation->item_id ?? $this->entryId;
     }
 
     /** Prices for the reservation, else the multi-results cart, else the search. */

@@ -25,6 +25,7 @@ use Reach\StatamicResrv\Models\OptionValue;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Scopes\ResrvSearch;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\TestCase;
 use Statamic\Facades\Blueprint;
@@ -190,7 +191,7 @@ class Laravel13DefaultsTest extends TestCase
         $this->roundTripSession();
 
         // 3. Extras component mounts (just like availability-results.blade.php passes :data="$this->data"),
-        //    then handles toggleExtra + updateOnChange on subsequent requests (warm cache + JSON session).
+        //    then handles toggleExtra and the results event on subsequent requests (warm cache + JSON session).
         $extras = Livewire::test(Extras::class, [
             'entryId' => $entry->id(),
             'data' => $results->get('data'),
@@ -203,9 +204,9 @@ class Laravel13DefaultsTest extends TestCase
         $this->assertTrue($extras->instance()->isExtraSelected($extra->id));
         $this->assertSame('20.00', $extras->instance()->extras->firstWhere('id', $customExtra->id)->price->format());
 
-        // Trigger a search update on Extras to exercise Extras::updateOnChange() reading session('resrv-search').
+        // The results component hands Extras its search with the 'availability-results-updated' event.
         $this->roundTripSession();
-        $extras->dispatch('availability-search-updated')->assertHasNoErrors();
+        $extras->dispatch('availability-results-updated', entryId: $entry->id(), search: $results->get('data')->toArray())->assertHasNoErrors();
 
         $this->roundTripSession();
 
@@ -213,6 +214,9 @@ class Laravel13DefaultsTest extends TestCase
         $this->assertIsArray($storedExtras);
         $this->assertArrayHasKey('extras', $storedExtras);
         $this->assertSame((int) $extra->id, $storedExtras['extras'][$extra->id]['id']);
+        // The selection names its entry, so the checkout for this entry reads it back.
+        $this->assertSame($entry->id(), $storedExtras['entry']);
+        $this->assertArrayHasKey($extra->id, app(BookingSession::class)->extras($entry->id()));
 
         // 4. Parent results receives extras-updated and proceeds to checkout.
         $results->dispatch('extras-updated', $storedExtras['extras'])
@@ -290,9 +294,9 @@ class Laravel13DefaultsTest extends TestCase
 
         $this->assertTrue($options->instance()->isOptionValueSelected($option->id, $optionValue->id));
 
-        // Exercise Options::updateOnChange() reading session('resrv-search').
+        // The results component hands Options its search with the 'availability-results-updated' event.
         $this->roundTripSession();
-        $options->dispatch('availability-search-updated')->assertHasNoErrors();
+        $options->dispatch('availability-results-updated', entryId: $entry->id(), search: $results->get('data')->toArray())->assertHasNoErrors();
 
         $this->roundTripSession();
 
@@ -300,6 +304,8 @@ class Laravel13DefaultsTest extends TestCase
         $this->assertIsArray($storedOptions);
         $this->assertArrayHasKey('options', $storedOptions);
         $this->assertSame($optionValue->id, $storedOptions['options'][$option->id]['value']);
+        $this->assertSame($entry->id(), $storedOptions['entry']);
+        $this->assertArrayHasKey($option->id, app(BookingSession::class)->options($entry->id()));
 
         $results->dispatch('options-updated', $storedOptions['options'])
             ->call('checkout')
@@ -420,7 +426,7 @@ class Laravel13DefaultsTest extends TestCase
 
         $this->roundTripSession();
 
-        // 3. Extras + Options children select add-ons for the multi-cart (hydrating search from session).
+        // 3. Extras + Options children select add-ons for the multi-cart (pricing the cart from the session).
         Livewire::test(Extras::class, [
             'entryId' => $entry->id(),
             'useMultiSelections' => true,

@@ -9,11 +9,10 @@ use Livewire\Attributes\On;
 use Livewire\Component;
 use Reach\StatamicResrv\Enums\RateSorting;
 use Reach\StatamicResrv\Exceptions\AvailabilityException;
-use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledExtras;
 use Reach\StatamicResrv\Livewire\Forms\EnabledOptions;
-use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Statamic\Entries\Entry;
 use Statamic\Support\Traits\Hookable;
@@ -36,7 +35,6 @@ class AvailabilityResults extends Component
     #[Locked]
     public Collection $availability;
 
-    #[SessionForm('resrv-search')]
     public AvailabilityData $data;
 
     #[Locked]
@@ -57,10 +55,10 @@ class AvailabilityResults extends Component
     #[Locked]
     public $showOptions = false;
 
-    #[SessionForm('resrv-extras')]
+    /** The Extras child's selection, for the price summary; the child owns it. */
     public EnabledExtras $enabledExtras;
 
-    #[SessionForm('resrv-options')]
+    /** The Options child's selection, for the price summary; the child owns it. */
     public EnabledOptions $enabledOptions;
 
     /**
@@ -79,8 +77,8 @@ class AvailabilityResults extends Component
         $this->availability = collect();
         $this->enabledExtras->extras = collect();
         $this->enabledOptions->options = collect();
-        if (session()->has('resrv-search')) {
-            $this->availabilitySearchChanged(session('resrv-search'));
+        if ($search = app(BookingSession::class)->search()) {
+            $this->availabilitySearchChanged($search);
         }
 
         $this->runHooks('init');
@@ -115,7 +113,7 @@ class AvailabilityResults extends Component
             $this->data->validate();
             $this->runHooks('availability-search-updated', $this->data);
         } catch (\Exception $exception) {
-            $this->dispatch('availability-results-updated');
+            $this->dispatch('availability-results-updated', entryId: $this->entryId, resultsId: $this->getId(), search: $this->data->toArray());
             $this->addError('availability', $exception->getMessage());
 
             return;
@@ -125,9 +123,11 @@ class AvailabilityResults extends Component
 
         $this->runHooks('availability-results-updated', $this->availability);
 
-        // Tell the Extras/Options children which rate this search will book (see
-        // effectiveRateId()); with rates disabled the search itself carries none.
-        $this->dispatch('availability-results-updated', rateId: $this->effectiveRateId());
+        // Tell the Extras/Options children this component rendered the search as reconciled here and
+        // the rate it will book (see effectiveRateId()); with rates disabled the search itself carries
+        // none. The event reaches the whole page, which may hold other results components, even for
+        // this entry (a nearby-dates list), so it names this component and the entry.
+        $this->dispatch('availability-results-updated', entryId: $this->entryId, resultsId: $this->getId(), rateId: $this->effectiveRateId(), search: $this->data->toArray());
     }
 
     /**
@@ -161,7 +161,7 @@ class AvailabilityResults extends Component
         try {
             $this->validateCutoffRules();
         } catch (\Exception $exception) {
-            $this->dispatch('availability-results-updated');
+            $this->dispatch('availability-results-updated', entryId: $this->entryId, resultsId: $this->getId(), search: $this->data->toArray());
             $this->addError('cutoff', $exception->getMessage());
 
             return;
@@ -204,9 +204,6 @@ class AvailabilityResults extends Component
         }
 
         try {
-            // Pricing the add-ons validates the search too (quantity bounds), so it belongs
-            // with the other AvailabilityException sources.
-            $this->repriceEnabledAddons();
             $this->validateAvailabilityAndPrice();
             $this->createReservation();
 
@@ -219,33 +216,13 @@ class AvailabilityResults extends Component
     /**
      * Book one rate straight from the all-rates listing. The Extras/Options children are not
      * rendered there, so the selection they priced earlier (under another rate, or none) is
-     * carried over as is; checkout() re-prices it under the rate being booked.
+     * carried over as is; the checkout re-prices it under the rate being booked.
      */
     public function checkoutRate(string $rateId): void
     {
         $this->data->rate = $rateId;
         $this->availability = collect($this->availability->get($rateId));
         $this->checkout();
-    }
-
-    /**
-     * Re-derive the selected add-ons' prices for the booking that is about to be made: the
-     * search's dates and quantity, and the rate it settled on. The children price the selection
-     * as it is made and on every search change, but they may have priced it under another rate
-     * (a rate card on the all-rates listing, see checkoutRate()) or without the resolved one (a
-     * customised view that omits effectiveRateId, before the next search corrects it). The
-     * session-backed selection is what a checkout without an extras step trusts, so it has to
-     * carry the amounts the reservation will be validated against. A selection the entry can no
-     * longer book keeps its stored price; Reservation::validateTotal() rejects it at the checkout
-     * with an explicit extras/options error.
-     */
-    protected function repriceEnabledAddons(): void
-    {
-        $addons = (new AddonQuote($this->entryId, [$this->data->toResrvArray()]))
-            ->price($this->enabledExtras->extras, $this->enabledOptions->options);
-
-        $this->enabledExtras->extras = $addons['extras'];
-        $this->enabledOptions->options = $addons['options'];
     }
 
     #[On('extras-updated')]

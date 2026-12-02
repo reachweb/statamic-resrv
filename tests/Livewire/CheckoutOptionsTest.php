@@ -11,6 +11,7 @@ use Reach\StatamicResrv\Models\Option;
 use Reach\StatamicResrv\Models\OptionValue;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\TestCase;
 
@@ -333,6 +334,39 @@ class CheckoutOptionsTest extends TestCase
     // The 'resrv-options' session key is never cleared, so a selection made on another entry's page
     // can reach this checkout; an option that is not this entry's is never listed here and must be
     // rejected (the required-options check already scopes by entry — validation must agree).
+    // A selection belongs to the entry it was made for. Another entry's Options and checkout start
+    // without it: its checkout would otherwise reject the foreign option and stop at the first step.
+    public function test_a_selection_made_for_another_entry_is_ignored_by_options_and_the_checkout()
+    {
+        $entryB = $this->entries->get('two-available');
+
+        // Picked on the first entry's checkout page.
+        Livewire::test(Options::class, ['reservation' => $this->reservation])
+            ->call('selectOption', $this->options->id, $this->options->values->first()->id);
+
+        $this->assertArrayHasKey($this->options->id, app(BookingSession::class)->options($this->entries->first()->id()));
+
+        $reservation = Reservation::factory()->create([
+            'price' => '100.00',
+            'payment' => '100.00',
+            'item_id' => $entryB->id(),
+        ]);
+
+        session(['resrv_reservation' => $reservation->id]);
+
+        $checkout = Livewire::test(Checkout::class, ['enableExtrasStep' => false])
+            ->assertHasNoErrors()
+            ->assertSet('step', 2);
+
+        $this->assertTrue($checkout->get('enabledOptions.options')->isEmpty());
+        $this->assertDatabaseMissing('resrv_reservation_option', ['reservation_id' => $reservation->id]);
+
+        $options = Livewire::test(Options::class, ['entryId' => $entryB->id()])
+            ->assertNotDispatched('options-updated');
+
+        $this->assertTrue($options->get('enabledOptions.options')->isEmpty());
+    }
+
     public function test_it_rejects_a_selected_option_that_belongs_to_another_entry()
     {
         session(['resrv_reservation' => $this->reservation->id]);

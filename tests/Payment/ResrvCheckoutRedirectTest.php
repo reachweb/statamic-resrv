@@ -12,6 +12,7 @@ use Reach\StatamicResrv\Http\Payment\PaymentGatewayManager;
 use Reach\StatamicResrv\Http\Payment\StripePaymentGateway;
 use Reach\StatamicResrv\Jobs\ExpireReservations;
 use Reach\StatamicResrv\Models\Reservation;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\Support\QueryReadingPendingGateway;
 use Reach\StatamicResrv\Tests\Support\UncheckedPendingGateway;
@@ -321,8 +322,8 @@ class ResrvCheckoutRedirectTest extends TestCase
         $failed = Reservation::factory()->create(['item_id' => $this->entries->first()->id(), 'payment_gateway' => 'fake']);
         $this->fakeCheckoutCompleteView();
 
-        // The tag only keeps or clears the search, so any value stands in for it here.
-        session(['resrv_reservation' => $failed->id, 'resrv-search' => 'search']);
+        // The tag only keeps or clears the search and add-ons, so any value stands in for them here.
+        session(['resrv_reservation' => $failed->id, 'resrv-search' => 'search', BookingSession::EXTRAS => 'extras', BookingSession::OPTIONS => 'options']);
         $this->get($this->entry->absoluteUrl().'?resrv_gateway=fake&status=error')->assertSee('[failed]', false);
 
         // Told to try again, the customer can go back to the checkout: it is all still there.
@@ -330,6 +331,8 @@ class ResrvCheckoutRedirectTest extends TestCase
         $this->assertSame(ReservationStatus::PENDING->value, $failed->fresh()->status);
         $this->assertSame($failed->id, session('resrv_reservation'));
         $this->assertSame('search', session('resrv-search'));
+        $this->assertSame('extras', session(BookingSession::EXTRAS));
+        $this->assertSame('options', session(BookingSession::OPTIONS));
 
         // Or they search again: their own hold must not block the dates.
         ExpireReservations::dispatchSync();
@@ -337,17 +340,21 @@ class ResrvCheckoutRedirectTest extends TestCase
     }
 
     #[DataProvider('completedReturns')]
-    public function test_a_completed_return_ends_the_checkout_and_its_search(string $query, string $status)
+    public function test_a_completed_return_ends_the_checkout_its_search_and_its_addons(string $query, string $status)
     {
         $this->configureAllGateways();
         $reservation = Reservation::factory()->create(['item_id' => $this->entries->first()->id(), 'payment_gateway' => 'fake']);
         $this->fakeCheckoutCompleteView();
 
-        session(['resrv_reservation' => $reservation->id, 'resrv-search' => 'search']);
+        session(['resrv_reservation' => $reservation->id, 'resrv-search' => 'search', BookingSession::EXTRAS => 'extras', BookingSession::OPTIONS => 'options']);
         $this->get($this->entry->absoluteUrl().sprintf($query, $reservation->id))->assertSee("[{$status}]", false);
 
         $this->assertNull(session('resrv_reservation'));
         $this->assertNull(session('resrv-search'));
+
+        // Booked: the visitor's next booking of this entry must not start with, or book, these add-ons.
+        $this->assertNull(session(BookingSession::EXTRAS));
+        $this->assertNull(session(BookingSession::OPTIONS));
 
         // The next search leaves the reservation to its webhook.
         ExpireReservations::dispatchSync();

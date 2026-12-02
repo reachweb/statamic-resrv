@@ -17,6 +17,7 @@ use Reach\StatamicResrv\Models\Extra;
 use Reach\StatamicResrv\Models\Option;
 use Reach\StatamicResrv\Models\OptionValue;
 use Reach\StatamicResrv\Models\Reservation;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\TestCase;
 use Statamic\Facades\Blueprint;
@@ -197,14 +198,24 @@ class LegacySerializationDefaultsTest extends TestCase
         $this->roundTripSession();
 
         $this->assertInstanceOf(AvailabilityData::class, session('resrv-search'));
+        $this->assertSame([
+            'dates' => ['date_start' => $dateStart, 'date_end' => $dateEnd],
+            'quantity' => 1,
+            'rate' => null,
+            'customer' => ['adults' => 2],
+        ], app(BookingSession::class)->search());
 
-        $results = Livewire::test(AvailabilityResults::class, ['entry' => $entry->id()])
+        Livewire::test(AvailabilityResults::class, ['entry' => $entry->id()])
             ->assertHasNoErrors()
             ->assertSet('data.dates.date_start', $dateStart)
             ->assertSet('data.customer.adults', 2);
 
-        // Dehydrate rewrites resrv-search as a plain array.
+        // Results only read the search; a search bar's dehydrate rewrites it as a plain array.
+        Livewire::test(AvailabilitySearch::class, ['entry' => $entry->id()])
+            ->assertSet('data.customer.adults', 2);
+
         $this->assertIsArray(session('resrv-search'));
+        $this->assertSame(2, session('resrv-search')['customer']['adults']);
 
         // Checkout reads the legacy object-shaped resrv-extras cleanly.
         $reservation = Reservation::factory()->create([

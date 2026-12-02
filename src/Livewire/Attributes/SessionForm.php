@@ -40,10 +40,6 @@ class SessionForm extends LivewireAttribute
             return;
         }
 
-        $value = method_exists($form, 'toSessionArray')
-            ? $form->toSessionArray()
-            : $form->toArray();
-
-        Session::put($this->key, $value);
+        Session::put($this->key, $form->toArray());
     }
 }

@@ -3,8 +3,8 @@
 namespace Reach\StatamicResrv\Livewire\Traits;
 
 use Illuminate\Support\Collection;
-use Reach\StatamicResrv\Livewire\AvailabilityMultiResults;
 use Reach\StatamicResrv\Models\ExtraCondition;
+use Reach\StatamicResrv\Support\BookingSession;
 
 trait HandlesExtrasQueries
 {
@@ -61,19 +61,11 @@ trait HandlesExtrasQueries
      */
     protected function getMultiSelectionsFromSession(): ?array
     {
-        if (! $this->useMultiSelections) {
+        if (! $this->useMultiSelections || ! $this->entryId) {
             return null;
         }
 
-        $cartOwner = session(AvailabilityMultiResults::CART_OWNER_SESSION_KEY);
-
-        if ($cartOwner === null || $cartOwner !== $this->entryId) {
-            return null;
-        }
-
-        $selections = session('resrv-multi-selections');
-
-        return ! empty($selections) ? $selections : null;
+        return app(BookingSession::class)->cart($this->entryId) ?: null;
     }
 
     /**

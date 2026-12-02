@@ -11,6 +11,7 @@ use Reach\StatamicResrv\Enums\AddonBlocker;
 use Reach\StatamicResrv\Facades\Price;
 use Reach\StatamicResrv\Money\Price as PriceClass;
 use Reach\StatamicResrv\Scopes\OrderScope;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Traits\HandlesAvailabilityDates;
 use Reach\StatamicResrv\Traits\HandlesMultisiteIds;
 use Reach\StatamicResrv\Traits\HandlesOrdering;
@@ -286,6 +287,11 @@ class Extra extends Model
 
     protected function getRelativePrice($data)
     {
+        // AddonQuote looks the stay's price up once for all its relative extras.
+        if (is_array($data) && array_key_exists('relative_price', $data)) {
+            return $data['relative_price'];
+        }
+
         if ($data instanceof Reservation) {
             $data = $this->initiateAvailabilityFromReservation($data);
         }
@@ -300,13 +306,13 @@ class Extra extends Model
                 $customer = $reservation['customer'];
             } else {
                 // This part handles the case when the extra is loaded before checkout
-                $customer = data_get(session('resrv-search'), 'customer');
+                $customer = app(BookingSession::class)->search()['customer'] ?? null;
 
-                if (is_array($customer) && array_key_exists($this->custom, $customer)) {
+                if (is_array($customer) && self::isCustomPriceMultiplier($customer[$this->custom] ?? null)) {
                     return $customer[$this->custom];
                 }
 
-                // Fail gracefully if not found
+                // Fail gracefully if not found, or not a count the price can multiply by
                 return 1;
             }
         } else {
@@ -323,11 +329,20 @@ class Extra extends Model
 
         $value = $customer->get($this->custom);
 
-        if (! is_numeric($value)) {
-            throw new \Exception('The custom price data is not a number for extra '.$this->name);
+        if (! self::isCustomPriceMultiplier($value)) {
+            throw new \Exception('The custom price data is not a number of 0 or more for extra '.$this->name);
         }
 
         return $value;
+    }
+
+    /**
+     * Whether a customer value can multiply a custom extra's price: a number of 0 or more. The guest
+     * counts come from the visitor's search, so a negative one would lower the total.
+     */
+    public static function isCustomPriceMultiplier(mixed $value): bool
+    {
+        return is_numeric($value) && $value >= 0;
     }
 
     protected function initiateAvailabilityFromReservation($data)

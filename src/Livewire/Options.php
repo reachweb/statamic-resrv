@@ -8,13 +8,13 @@ use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Attributes\Reactive;
 use Livewire\Component;
-use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
 use Reach\StatamicResrv\Livewire\Forms\EnabledOptions;
 use Reach\StatamicResrv\Livewire\Traits\HandlesOptionsQueries;
 use Reach\StatamicResrv\Livewire\Traits\HandlesStatamicQueries;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 
 class Options extends Component
 {
@@ -23,7 +23,6 @@ class Options extends Component
 
     public string $view = 'options';
 
-    #[SessionForm('resrv-options')]
     public EnabledOptions $enabledOptions;
 
     #[Locked]
@@ -62,25 +61,44 @@ class Options extends Component
     #[Locked]
     public ?int $effectiveRateId = null;
 
+    /**
+     * The Livewire id of the results component that rendered this child, set by the results view.
+     * The child follows only that component's 'availability-results-updated' events. Without it, as
+     * from a results view published before v6.7.0, it follows any results component of its entry.
+     */
+    #[Locked]
+    public ?string $resultsId = null;
+
     public function mount()
     {
         if (! isset($this->reservation) && ! $this->entryId) {
             throw new \Exception('Entry ID is required when reservation is not provided');
         }
 
-        if (session()->has('resrv-options')) {
-            $this->enabledOptions->fill(session('resrv-options'));
-            // Several components persist this shared session key on every Livewire
-            // dehydrate, so the stored prices can be a stale snapshot (e.g. computed
-            // for a previous search or cart state). Keep the selection but re-derive
-            // the prices for the current context before broadcasting them.
+        $this->enabledOptions->options = collect(app(BookingSession::class)->options($this->addonOwner()));
+
+        if ($this->enabledOptions->options->isNotEmpty()) {
+            // The stored prices belong to the page the selection was made on (another search,
+            // a cart, or a reservation). Keep the selection but re-derive the prices for the
+            // current context before broadcasting them.
             if ($this->canPriceSelection()) {
                 $this->enabledOptions->options = $this->addonQuote()->price([], $this->enabledOptions->options)['options'];
             }
             $this->dispatchOptionsUpdated();
-        } else {
-            $this->enabledOptions->options = collect();
         }
+    }
+
+    /** Options owns the selection: it saves it for its entry after every request. */
+    public function dehydrate(): void
+    {
+        // A cart panel's Options still runs in the request that empties the cart: its #[Reactive]
+        // prop bundles it with the parent's clearSelections() or removeSelection(), which forgot
+        // the add-ons. Saving its selection then would bring them back.
+        if ($this->useMultiSelections && $this->getMultiSelectionsFromSessionForOptions() === null) {
+            return;
+        }
+
+        app(BookingSession::class)->putOptions($this->addonOwner(), $this->enabledOptions->options);
     }
 
     #[Computed]
@@ -143,16 +161,50 @@ class Options extends Component
             $this->enabledOptions->options->get((int) $optionId)['value'] === (int) $valueId;
     }
 
-    #[On('availability-search-updated')]
-    public function updateOnChange(): void
+    /**
+     * Whether the current context can price the selection. A reservation and a cart carry their
+     * own dates; a search needs some: pricing a dateless one (the calendar's clear button, a
+     * page rendered before any search) would show and save per-day values at 0.00 (duration 0).
+     * The checkout re-prices the selection for the booking, so it never books that amount.
+     */
+    protected function canPriceSelection(): bool
     {
-        $this->data->reset();
+        return isset($this->reservation)
+            || $this->getMultiSelectionsFromSessionForOptions() !== null
+            || $this->data->hasDates();
+    }
 
-        if (session()->has('resrv-search')) {
-            $this->data->fill(session('resrv-search'));
+    /**
+     * The results component that rendered this child searched: it sends the search as it reconciled
+     * it for this entry and the rate that search will book. Price with those, not the search bar's
+     * copy in the session, which may still carry a rate the results dropped. Re-price the list and
+     * the selection when either changed. Ignored: dispatches without a search (lists, collections,
+     * multi-results, search bars), and those from any other results component on the page, even one
+     * for this entry such as a nearby-dates list (see $resultsId). A search without a resolved rate
+     * keeps the last one.
+     */
+    #[On('availability-results-updated')]
+    public function updateEffectiveRate($rateId = null, $search = null, $entryId = null, $resultsId = null): void
+    {
+        $fromOwnResults = $this->resultsId !== null ? $resultsId === $this->resultsId : $entryId === $this->entryId;
+
+        if (! is_array($search) || ! $fromOwnResults || isset($this->reservation) || $this->getMultiSelectionsFromSessionForOptions() !== null) {
+            return;
         }
 
-        // Clear the cache
+        $current = [$this->data->toArray(), $this->effectiveRateId];
+
+        $this->data->reset();
+        $this->data->fill($search);
+
+        if (is_numeric($rateId)) {
+            $this->effectiveRateId = (int) $rateId;
+        }
+
+        if ([$this->data->toArray(), $this->effectiveRateId] == $current) {
+            return;
+        }
+
         unset($this->options);
 
         // Keep the last derived prices when the new search cannot be priced (see
@@ -166,45 +218,6 @@ class Options extends Component
         $this->repriceSelection();
     }
 
-    /**
-     * Whether the current context can price the selection. A reservation and a cart carry their
-     * own dates; a search needs some: pricing a dateless one (the calendar's clear button, a
-     * page rendered before any search) would store per-day values at 0.00 (duration 0) in the
-     * shared session, and the checkout would trust that amount.
-     */
-    protected function canPriceSelection(): bool
-    {
-        return isset($this->reservation)
-            || $this->getMultiSelectionsFromSessionForOptions() !== null
-            || $this->data->hasDates();
-    }
-
-    /**
-     * The results component resolved the rate the current search will book. Re-price the list
-     * and the selection when it differs from the one in use; a search change already re-priced
-     * under the previous rate, so an unchanged rate is a no-op. Payload-less dispatches (failed
-     * searches, other results components) are ignored.
-     */
-    #[On('availability-results-updated')]
-    public function updateEffectiveRate($rateId = null): void
-    {
-        if (isset($this->reservation) || $this->getMultiSelectionsFromSessionForOptions() !== null) {
-            return;
-        }
-
-        $rateId = is_numeric($rateId) ? (int) $rateId : null;
-
-        if ($rateId === null || $rateId === $this->effectiveRateId) {
-            return;
-        }
-
-        $this->effectiveRateId = $rateId;
-
-        unset($this->options);
-
-        $this->repriceSelection();
-    }
-
     protected function repriceSelection(): void
     {
         if ($this->enabledOptions->options->count() === 0) {
@@ -214,6 +227,12 @@ class Options extends Component
         // A row the entry can't book keeps its price: the checkout rejects it.
         $this->enabledOptions->options = $this->addonQuote()->price([], $this->enabledOptions->options)['options'];
         $this->dispatchOptionsUpdated();
+    }
+
+    /** The entry the selection belongs to: the reservation's on the checkout page, else the results page's. */
+    protected function addonOwner(): string
+    {
+        return $this->reservation->item_id ?? $this->entryId;
     }
 
     /** Prices for the reservation, else the multi-results cart, else the search. */
@@ -247,6 +266,8 @@ class Options extends Component
         // The cart's selections changed, so any aggregated option prices computed
         // from them are now stale. Force a recompute on next render.
         unset($this->options);
+
+        $this->repriceSelection();
     }
 
     public function render()

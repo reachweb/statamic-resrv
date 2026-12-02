@@ -2,8 +2,11 @@
 
 namespace Reach\StatamicResrv\Tests\Livewire;
 
+use Illuminate\Support\Arr;
+use Livewire\Features\SupportEvents\SupportEvents;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Reach\StatamicResrv\Livewire\AvailabilityList;
 use Reach\StatamicResrv\Livewire\AvailabilityMultiResults;
 use Reach\StatamicResrv\Livewire\AvailabilityResults;
 use Reach\StatamicResrv\Livewire\AvailabilitySearch;
@@ -17,6 +20,7 @@ use Reach\StatamicResrv\Models\Option;
 use Reach\StatamicResrv\Models\OptionValue;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\TestCase;
 use Statamic\Entries\Entry;
@@ -73,7 +77,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         ResrvEntry::whereItemId($this->entry->id())->extras()->attach($this->portTaxes->id);
     }
 
-    protected function addDoubleRate(): Rate
+    protected function addDoubleRate(int $price = 100): Rate
     {
         $double = Rate::factory()->create([
             'collection' => 'cabins',
@@ -81,7 +85,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             'title' => 'Double',
         ]);
 
-        $this->createAvailabilityForEntry($this->entry, 100, 5, $double->id, 4);
+        $this->createAvailabilityForEntry($this->entry, $price, 5, $double->id, 4);
 
         return $double;
     }
@@ -103,15 +107,17 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
     /**
      * What the stock calendar's clear button does: AvailabilitySearch::clearDates() resets the
-     * form, persists the now dateless search to the shared session and broadcasts it.
+     * form and broadcasts the now dateless search, which the results component rejects.
      */
-    protected function clearSearch(): void
+    protected function clearSearch(Testable $results): void
     {
-        Livewire::test(AvailabilitySearch::class, ['entry' => $this->entry->id()])
+        $bar = Livewire::test(AvailabilitySearch::class, ['entry' => $this->entry->id()])
             ->call('clearDates')
             ->assertSet('data.dates', []);
 
-        $this->assertEmpty(session('resrv-search')['dates']);
+        $this->relay($bar, 'availability-search-updated', $results)
+            ->assertHasErrors('availability')
+            ->assertSet('data.dates', []);
     }
 
     protected function createFixedOption(): array
@@ -147,8 +153,10 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     }
 
     /**
-     * Run a search through the results component. Its dehydrate persists the reconciled search
-     * to the shared 'resrv-search' session key, exactly what the child components read.
+     * Run a search through the results component, as a search bar's event does. The component
+     * reconciles it for this entry and hands it to its children: as `:data` when it renders them
+     * (extrasChild(), optionsChild()) and with the 'availability-results-updated' event
+     * (relayResults()).
      */
     protected function search(array $payload, array $params = []): Testable
     {
@@ -157,32 +165,57 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->assertHasNoErrors();
     }
 
-    /**
-     * The search form the results component passes its children as `:data`, rebuilt from the
-     * shared 'resrv-search' session key.
-     */
-    protected function searchForm(): AvailabilityData
+    /** The search form the results component passes its children as `:data`. */
+    protected function searchForm(Testable $results): AvailabilityData
     {
         $form = new AvailabilityData(new Extras, 'data');
-        $form->fill(session('resrv-search', []));
+        $form->fill($results->get('data')->toArray());
 
         return $form;
     }
 
-    protected function extrasChild(array $params = []): Testable
+    protected function extrasChild(Testable $results, array $params = []): Testable
     {
         return Livewire::test(Extras::class, array_merge([
             'entryId' => $this->entry->id(),
-            'data' => $this->searchForm(),
+            'data' => $this->searchForm($results),
         ], $params));
     }
 
-    protected function optionsChild(array $params = []): Testable
+    protected function optionsChild(Testable $results, array $params = []): Testable
     {
         return Livewire::test(Options::class, array_merge([
             'entryId' => $this->entry->id(),
-            'data' => $this->searchForm(),
+            'data' => $this->searchForm($results),
         ], $params));
+    }
+
+    /** The props the results view hands the $component child it rendered. */
+    protected function renderedChildProps(Testable $results, string $component): array
+    {
+        $this->assertSame(1, preg_match('/wire:snapshot="([^"]+)"[^>]*wire:name="'.$component.'"/', $results->html(), $match));
+
+        return json_decode(htmlspecialchars_decode($match[1], ENT_QUOTES), true)['data'];
+    }
+
+    /** Deliver the last $event $from dispatched to $to, as the browser does: only when $to listens for it. */
+    protected function relay(Testable $from, string $event, Testable $to): Testable
+    {
+        $dispatch = collect($from->effects['dispatches'] ?? [])->last(fn ($dispatch) => $dispatch['name'] === $event);
+
+        $this->assertNotNull($dispatch, "Expected the component to dispatch [{$event}].");
+
+        if (! in_array($event, SupportEvents::getListenerEventNames($to->instance()))) {
+            return $to;
+        }
+
+        return $to->dispatch($event, ...$dispatch['params']);
+    }
+
+    /** Deliver the results component's last search outcome to a child. */
+    protected function relayResults(Testable $results, Testable $child): Testable
+    {
+        return $this->relay($results, 'availability-results-updated', $child);
     }
 
     protected function portTaxesPrice(Testable $extras): string
@@ -219,9 +252,9 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
     public function test_extras_child_prices_under_the_resolved_rate_it_is_mounted_with()
     {
-        $this->search($this->searchPayload());
+        $results = $this->search($this->searchPayload());
 
-        $extras = $this->extrasChild(['effectiveRateId' => $this->single->id]);
+        $extras = $this->extrasChild($results, ['effectiveRateId' => $this->single->id]);
 
         $this->assertEquals('27.50', $this->portTaxesPrice($extras));
 
@@ -238,9 +271,9 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
      */
     public function test_extras_child_without_the_resolved_rate_is_corrected_by_the_results_event()
     {
-        $this->search($this->searchPayload());
+        $results = $this->search($this->searchPayload());
 
-        $extras = $this->extrasChild();
+        $extras = $this->extrasChild($results);
 
         $this->assertEquals('55.00', $this->portTaxesPrice($extras));
 
@@ -248,7 +281,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('55.00', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
 
-        $extras->dispatch('availability-results-updated', rateId: $this->single->id)
+        $this->relayResults($results, $extras)
             ->assertDispatched('extras-updated');
 
         $this->assertEquals('27.50', $this->portTaxesPrice($extras));
@@ -258,18 +291,193 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
     public function test_extras_child_ignores_results_events_that_do_not_change_its_rate()
     {
-        $this->search($this->searchPayload());
+        $results = $this->search($this->searchPayload());
 
-        $extras = $this->extrasChild(['effectiveRateId' => $this->single->id])
+        $extras = $this->extrasChild($results, ['effectiveRateId' => $this->single->id])
             ->call('toggleExtra', $this->portTaxes->id);
 
-        $extras->dispatch('availability-results-updated', rateId: $this->single->id)
+        $this->relayResults($results, $extras)
             ->assertNotDispatched('extras-updated');
 
         $extras->dispatch('availability-results-updated')
             ->assertNotDispatched('extras-updated');
 
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
+    }
+
+    /**
+     * A search bar without an entry can't judge a rate, so it keeps one from another collection
+     * and saves it to the session. The results component drops it (rates are disabled here) and
+     * books the 'single' rate. The child must price with the search the results component sends:
+     * the bar's copy would price port taxes under the foreign rate, which has no divisor (55.00).
+     */
+    public function test_extras_child_prices_with_the_search_the_results_component_reconciled()
+    {
+        $foreign = Rate::factory()->create(['collection' => 'rooms', 'slug' => 'foreign', 'title' => 'Foreign']);
+
+        $results = $this->search($this->searchPayload());
+
+        $extras = $this->extrasChild($results, ['effectiveRateId' => $this->single->id])
+            ->call('toggleExtra', $this->portTaxes->id);
+
+        $bar = Livewire::test(AvailabilitySearch::class, ['rates' => true, 'enableQuantity' => true])
+            ->set('data.rate', (string) $foreign->id)
+            ->set('data.dates', $this->searchPayload(nights: 3)['dates'])
+            ->assertHasNoErrors();
+
+        $this->assertEquals($foreign->id, session('resrv-search')['rate']);
+
+        // The bar's search reaches the child and the results component in the same request.
+        $this->relay($bar, 'availability-search-updated', $extras);
+        $this->relay($bar, 'availability-search-updated', $results)
+            ->assertHasNoErrors()
+            ->assertSet('data.rate', null);
+
+        $this->relayResults($results, $extras)
+            ->assertSet('data.rate', null)
+            ->assertSet('data.dates', $this->searchPayload(nights: 3)['dates'])
+            ->assertDispatched('extras-updated');
+
+        $this->assertEquals('27.50', $this->portTaxesPrice($extras));
+        $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
+    }
+
+    /**
+     * Lists, collections, multi-results and search bars dispatch the results event without a
+     * search. The children on the same page keep the search they price with.
+     */
+    public function test_children_ignore_results_events_without_a_search()
+    {
+        [$option, $value] = $this->createFixedOption();
+
+        $results = $this->search($this->searchPayload());
+
+        $extras = $this->extrasChild($results, ['effectiveRateId' => $this->single->id])
+            ->call('toggleExtra', $this->portTaxes->id);
+        $options = $this->optionsChild($results, ['effectiveRateId' => $this->single->id])
+            ->call('selectOption', $option->id, $value->id);
+
+        $list = Livewire::test(AvailabilityList::class, ['entry' => $this->entry->id()])
+            ->dispatch('availability-search-updated', $this->searchPayload(quantity: 1, nights: 3))
+            ->assertDispatched('availability-results-updated');
+
+        foreach ([$extras, $options] as $child) {
+            $this->relay($list, 'availability-results-updated', $child)
+                ->assertHasNoErrors()
+                ->assertSet('data.dates', $this->searchPayload()['dates'])
+                ->assertSet('data.quantity', 2)
+                ->assertSet('effectiveRateId', $this->single->id)
+                ->assertNotDispatched('extras-updated')
+                ->assertNotDispatched('options-updated');
+        }
+
+        $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
+        $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
+    }
+
+    /**
+     * The results event reaches the whole page. With another entry's results on it, the children
+     * keep the search their own results component sent, not the other entry's search and rate.
+     */
+    public function test_children_ignore_another_entrys_results()
+    {
+        [$option, $value] = $this->createFixedOption();
+
+        $results = $this->search($this->searchPayload());
+
+        $extras = $this->extrasChild($results, ['effectiveRateId' => $this->single->id])
+            ->call('toggleExtra', $this->portTaxes->id);
+        $options = $this->optionsChild($results, ['effectiveRateId' => $this->single->id])
+            ->call('selectOption', $option->id, $value->id);
+
+        $other = $this->makeStatamicItemWithAvailability(available: 5, price: 50);
+
+        $otherResults = Livewire::test(AvailabilityResults::class, ['entry' => $other->id()])
+            ->dispatch('availability-search-updated', $this->searchPayload(quantity: 1, nights: 3))
+            ->assertHasNoErrors()
+            ->assertDispatched('availability-results-updated');
+
+        foreach ([$extras, $options] as $child) {
+            $this->relayResults($otherResults, $child)
+                ->assertHasNoErrors()
+                ->assertSet('data.dates', $this->searchPayload()['dates'])
+                ->assertSet('data.quantity', 2)
+                ->assertSet('effectiveRateId', $this->single->id)
+                ->assertNotDispatched('extras-updated')
+                ->assertNotDispatched('options-updated');
+        }
+
+        $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
+        $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
+    }
+
+    /**
+     * A page with two results components for one entry: the main results with rates, and a
+     * nearby-dates list (extraDays) without. Both answer a search with the results event for the
+     * entry, the nearby one last in page order, with no rate in its search and the first rate as
+     * the one it books. The main results' Extras must follow only the main results.
+     */
+    public function test_extras_child_follows_only_the_results_component_that_rendered_it()
+    {
+        $double = $this->addDoubleRate(price: 80);
+
+        $relative = ResrvExtra::factory()->relative()->create(['price' => '0.05']); // 5% of the stay
+        ResrvEntry::whereItemId($this->entry->id())->extras()->attach($relative->id);
+
+        $main = $this->search($this->searchPayload(quantity: 1, rate: $this->single->id), ['rates' => true, 'showExtras' => true]);
+        $nearby = $this->search($this->searchPayload(quantity: 1, rate: $this->single->id), ['extraDays' => 2]);
+
+        $extras = $this->extrasChild($main, Arr::only($this->renderedChildProps($main, 'extras'), ['effectiveRateId', 'resultsId']))
+            ->call('toggleExtra', $relative->id);
+
+        // 5% of 2 nights at 100 under the 'single' rate.
+        $this->assertEquals('10.00', $extras->get('enabledExtras.extras')->get($relative->id)['price']);
+
+        // The visitor switches the search to the 'double' rate; both components answer it.
+        $switched = $this->searchPayload(quantity: 1, rate: $double->id);
+        $main->dispatch('availability-search-updated', $switched)->assertHasNoErrors();
+        $nearby->dispatch('availability-search-updated', $switched)->assertHasNoErrors()->assertSet('data.rate', null);
+        $this->assertSame((int) $this->single->id, $nearby->instance()->effectiveRateId());
+
+        $this->relayResults($main, $extras)->assertDispatched('extras-updated');
+        $this->relayResults($nearby, $extras)
+            ->assertSet('data.rate', $double->id)
+            ->assertSet('effectiveRateId', $double->id)
+            ->assertNotDispatched('extras-updated');
+
+        // 5% of 2 nights at 80 under the 'double' rate.
+        $this->assertEquals('8.00', $extras->extras->firstWhere('id', $relative->id)->price->format());
+        $this->assertEquals('8.00', $extras->get('enabledExtras.extras')->get($relative->id)['price']);
+    }
+
+    /** The same page as above, for the main results' Options. */
+    public function test_options_child_follows_only_the_results_component_that_rendered_it()
+    {
+        $double = $this->addDoubleRate();
+        [$option, $value] = $this->createFixedOption();
+
+        $main = $this->search($this->searchPayload(rate: $this->single->id), ['rates' => true, 'showOptions' => true]);
+        $nearby = $this->search($this->searchPayload(rate: $this->single->id), ['extraDays' => 2]);
+
+        $options = $this->optionsChild($main, Arr::only($this->renderedChildProps($main, 'options'), ['effectiveRateId', 'resultsId']))
+            ->call('selectOption', $option->id, $value->id);
+
+        // 30 for 2 berths, which the 'single' rate counts as one unit.
+        $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
+
+        $switched = $this->searchPayload(rate: $double->id);
+        $main->dispatch('availability-search-updated', $switched)->assertHasNoErrors();
+        $nearby->dispatch('availability-search-updated', $switched)->assertHasNoErrors()->assertSet('data.rate', null);
+        $this->assertSame((int) $this->single->id, $nearby->instance()->effectiveRateId());
+
+        $this->relayResults($main, $options)->assertDispatched('options-updated');
+        $this->relayResults($nearby, $options)
+            ->assertSet('data.rate', $double->id)
+            ->assertSet('effectiveRateId', $double->id)
+            ->assertNotDispatched('options-updated');
+
+        // 30 for each of the 2 berths under the 'double' rate, which has no divisor.
+        $this->assertEquals('60.00', $options->get('enabledOptions.options')->get($option->id)['price']);
     }
 
     /**
@@ -280,16 +488,16 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     {
         $wifi = $this->createWifiExtra();
 
-        $this->search($this->searchPayload());
+        $results = $this->search($this->searchPayload());
 
-        $extras = $this->extrasChild(['effectiveRateId' => $this->single->id])
+        $extras = $this->extrasChild($results, ['effectiveRateId' => $this->single->id])
             ->call('toggleExtra', $wifi->id);
 
         $this->assertEquals('20.00', $extras->get('enabledExtras.extras')->get($wifi->id)['price']);
 
-        $this->search($this->searchPayload(nights: 3));
+        $results->dispatch('availability-search-updated', $this->searchPayload(nights: 3));
 
-        $extras->dispatch('availability-search-updated')
+        $this->relayResults($results, $extras)
             ->assertDispatched('extras-updated');
 
         $this->assertEquals('30.00', $extras->extras->firstWhere('id', $wifi->id)->price->format());
@@ -305,16 +513,17 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     {
         $wifi = $this->createWifiExtra();
 
-        $this->search($this->searchPayload());
+        $results = $this->search($this->searchPayload());
 
-        $extras = $this->extrasChild(['effectiveRateId' => $this->single->id])
+        $extras = $this->extrasChild($results, ['effectiveRateId' => $this->single->id])
             ->call('toggleExtra', $wifi->id);
 
         $this->assertEquals('20.00', $extras->get('enabledExtras.extras')->get($wifi->id)['price']);
 
-        $this->clearSearch();
+        $this->clearSearch($results);
 
-        $extras->dispatch('availability-search-updated')
+        $this->relayResults($results, $extras)
+            ->assertSet('data.dates', [])
             ->assertNotDispatched('extras-updated');
 
         $this->assertEquals('20.00', $extras->get('enabledExtras.extras')->get($wifi->id)['price']);
@@ -329,17 +538,20 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     {
         $wifi = $this->createWifiExtra();
 
-        $this->search($this->searchPayload());
+        $results = $this->search($this->searchPayload());
 
-        $this->extrasChild(['effectiveRateId' => $this->single->id])
+        $this->extrasChild($results, ['effectiveRateId' => $this->single->id])
             ->call('toggleExtra', $wifi->id);
 
         // A second instance that only lists port taxes inherits the wifi selection from session.
-        $filtered = $this->extrasChild(['effectiveRateId' => $this->single->id, 'filter' => (string) $this->portTaxes->id]);
+        $filtered = $this->extrasChild($results, ['effectiveRateId' => $this->single->id, 'filter' => (string) $this->portTaxes->id]);
 
         $this->assertNull($filtered->extras->firstWhere('id', $wifi->id));
 
-        $filtered->dispatch('availability-search-updated')
+        // A new search the selection's price does not depend on.
+        $results->dispatch('availability-search-updated', $this->searchPayload() + ['customer' => ['adults' => 2]]);
+
+        $this->relayResults($results, $filtered)
             ->assertHasNoErrors()
             ->assertDispatched('extras-updated');
 
@@ -360,7 +572,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
 
-        $extras->dispatch('availability-results-updated', rateId: 999)
+        $extras->dispatch('availability-results-updated', entryId: $this->entry->id(), rateId: 999, search: $this->searchPayload(nights: 3))
             ->assertNotDispatched('extras-updated')
             ->assertSet('effectiveRateId', null);
 
@@ -386,7 +598,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
 
-        $extras->dispatch('availability-results-updated', rateId: 999)
+        $extras->dispatch('availability-results-updated', entryId: $this->entry->id(), rateId: 999, search: $this->searchPayload(nights: 3))
             ->assertNotDispatched('extras-updated')
             ->assertSet('effectiveRateId', null);
     }
@@ -397,9 +609,9 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     {
         [$option, $value] = $this->createFixedOption();
 
-        $this->search($this->searchPayload());
+        $results = $this->search($this->searchPayload());
 
-        $options = $this->optionsChild(['effectiveRateId' => $this->single->id]);
+        $options = $this->optionsChild($results, ['effectiveRateId' => $this->single->id]);
 
         $this->assertEquals('30.00', $this->valuePrice($options, $option, $value));
 
@@ -414,15 +626,15 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     {
         [$option, $value] = $this->createFixedOption();
 
-        $this->search($this->searchPayload());
+        $results = $this->search($this->searchPayload());
 
-        $options = $this->optionsChild();
+        $options = $this->optionsChild($results);
 
         $this->assertEquals('60.00', $this->valuePrice($options, $option, $value));
 
         $options->call('selectOption', $option->id, $value->id);
 
-        $options->dispatch('availability-results-updated', rateId: $this->single->id)
+        $this->relayResults($results, $options)
             ->assertDispatched('options-updated');
 
         $this->assertEquals('30.00', $this->valuePrice($options, $option, $value));
@@ -440,16 +652,16 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $double = $this->addDoubleRate();
         [$option, $value] = $this->createFixedOption();
 
-        $this->search($this->searchPayload(rate: $double->id), ['rates' => true]);
+        $results = $this->search($this->searchPayload(rate: $double->id), ['rates' => true]);
 
-        $options = $this->optionsChild(['effectiveRateId' => $double->id])
+        $options = $this->optionsChild($results, ['effectiveRateId' => $double->id])
             ->call('selectOption', $option->id, $value->id);
 
         $this->assertEquals('60.00', $options->get('enabledOptions.options')->get($option->id)['price']);
 
-        $this->search($this->searchPayload(rate: $this->single->id), ['rates' => true]);
+        $results->dispatch('availability-search-updated', $this->searchPayload(rate: $this->single->id));
 
-        $options->dispatch('availability-search-updated')
+        $this->relayResults($results, $options)
             ->assertDispatched('options-updated');
 
         $this->assertEquals('30.00', $this->valuePrice($options, $option, $value));
@@ -465,16 +677,16 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     {
         [$option, $value] = $this->createPerdayOption();
 
-        $this->search($this->searchPayload(quantity: 1));
+        $results = $this->search($this->searchPayload(quantity: 1));
 
-        $options = $this->optionsChild(['effectiveRateId' => $this->single->id])
+        $options = $this->optionsChild($results, ['effectiveRateId' => $this->single->id])
             ->call('selectOption', $option->id, $value->id);
 
         $this->assertEquals('45.50', $options->get('enabledOptions.options')->get($option->id)['price']);
 
-        $this->search($this->searchPayload(quantity: 1, nights: 3));
+        $results->dispatch('availability-search-updated', $this->searchPayload(quantity: 1, nights: 3));
 
-        $options->dispatch('availability-search-updated')
+        $this->relayResults($results, $options)
             ->assertDispatched('options-updated');
 
         $this->assertEquals('68.25', $options->get('enabledOptions.options')->get($option->id)['price']);
@@ -484,11 +696,13 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     {
         $this->createFixedOption();
 
-        $this->search($this->searchPayload());
+        $results = $this->search($this->searchPayload());
 
-        $options = $this->optionsChild(['effectiveRateId' => $this->single->id]);
+        $options = $this->optionsChild($results, ['effectiveRateId' => $this->single->id]);
 
-        $options->dispatch('availability-search-updated')
+        $results->dispatch('availability-search-updated', $this->searchPayload(nights: 3));
+
+        $this->relayResults($results, $options)
             ->assertNotDispatched('options-updated');
     }
 
@@ -500,16 +714,17 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     {
         [$option, $value] = $this->createPerdayOption();
 
-        $this->search($this->searchPayload(quantity: 1));
+        $results = $this->search($this->searchPayload(quantity: 1));
 
-        $options = $this->optionsChild(['effectiveRateId' => $this->single->id])
+        $options = $this->optionsChild($results, ['effectiveRateId' => $this->single->id])
             ->call('selectOption', $option->id, $value->id);
 
         $this->assertEquals('45.50', $options->get('enabledOptions.options')->get($option->id)['price']);
 
-        $this->clearSearch();
+        $this->clearSearch($results);
 
-        $options->dispatch('availability-search-updated')
+        $this->relayResults($results, $options)
+            ->assertSet('data.dates', [])
             ->assertNotDispatched('options-updated');
 
         $this->assertEquals('45.50', $options->get('enabledOptions.options')->get($option->id)['price']);
@@ -521,17 +736,20 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         [$fixedOption, $fixedValue] = $this->createFixedOption();
         [$perdayOption] = $this->createPerdayOption();
 
-        $this->search($this->searchPayload());
+        $results = $this->search($this->searchPayload());
 
-        $this->optionsChild(['effectiveRateId' => $this->single->id])
+        $this->optionsChild($results, ['effectiveRateId' => $this->single->id])
             ->call('selectOption', $fixedOption->id, $fixedValue->id);
 
         // A second instance that only lists the per-day option inherits the fixed selection.
-        $filtered = $this->optionsChild(['effectiveRateId' => $this->single->id, 'filter' => (string) $perdayOption->id]);
+        $filtered = $this->optionsChild($results, ['effectiveRateId' => $this->single->id, 'filter' => (string) $perdayOption->id]);
 
         $this->assertNull($filtered->options->firstWhere('id', $fixedOption->id));
 
-        $filtered->dispatch('availability-search-updated')
+        // A new search the selection's price does not depend on.
+        $results->dispatch('availability-search-updated', $this->searchPayload() + ['customer' => ['adults' => 2]]);
+
+        $this->relayResults($results, $filtered)
             ->assertHasNoErrors()
             ->assertDispatched('options-updated');
 
@@ -543,8 +761,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     /**
      * The reviewer's scenario end to end: add-ons picked next to the results (rates disabled,
      * quantity 2) are carried into a checkout without an extras step. The reservation books the
-     * 'single' rate, so the server re-prices port taxes at 27.50 and the value at 30.00; the
-     * session must already hold those amounts or step 1 fails as price drift.
+     * 'single' rate, so the server prices port taxes at 27.50 and the value at 30.00, which the
+     * children already saved.
      */
     public function test_checkout_without_extras_step_accepts_add_ons_picked_next_to_the_results()
     {
@@ -554,14 +772,13 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $results = $this->search($this->searchPayload(), ['showExtras' => true, 'showOptions' => true]);
 
-        $this->extrasChild(['effectiveRateId' => $this->single->id])
+        $this->extrasChild($results, ['effectiveRateId' => $this->single->id])
             ->call('toggleExtra', $this->portTaxes->id);
-        $this->optionsChild(['effectiveRateId' => $this->single->id])
+        $this->optionsChild($results, ['effectiveRateId' => $this->single->id])
             ->call('selectOption', $option->id, $value->id);
 
-        // In the browser the children's events reach the results component; replay them so its
-        // session-backed selection (the one the checkout reads) carries the children's prices.
-        // Both payloads are read up front: every results request rewrites both session keys.
+        // In the browser the children's events reach the results component, which shows the
+        // selection in its price summary; the checkout reads the one the children saved.
         $extrasPayload = session('resrv-extras')['extras'];
         $optionsPayload = session('resrv-options')['options'];
 
@@ -602,6 +819,56 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         ]);
     }
 
+    /**
+     * A results page without a bookable result renders no Extras or Options child, so nothing
+     * there may touch the visitor's selection: the checkout without an extras step still books
+     * it, re-priced for the reservation.
+     */
+    public function test_a_results_page_without_a_bookable_result_keeps_the_selection_for_the_checkout()
+    {
+        Blueprint::setDirectory(__DIR__.'/../../resources/blueprints');
+        $this->createCheckoutEntry();
+        [$option, $value] = $this->createFixedOption();
+
+        $results = $this->search($this->searchPayload());
+
+        // Picked before the results resolved the rate, so priced per berth.
+        $this->extrasChild($results)->call('toggleExtra', $this->portTaxes->id);
+        $this->optionsChild($results)->call('selectOption', $option->id, $value->id);
+
+        $this->assertEquals('55.00', app(BookingSession::class)->extras($this->entry->id())[$this->portTaxes->id]['price']);
+        $this->assertEquals('60.00', app(BookingSession::class)->options($this->entry->id())[$option->id]['price']);
+
+        // A search bar saves dates the cabin has no availability for (its rows end at today+3).
+        session(['resrv-search' => [
+            'dates' => [
+                'date_start' => $this->date->copy()->addDays(10)->toISOString(),
+                'date_end' => $this->date->copy()->addDays(12)->toISOString(),
+            ],
+            'quantity' => 2,
+            'rate' => null,
+        ]]);
+
+        Livewire::test(AvailabilityResults::class, ['entry' => $this->entry->id(), 'showExtras' => true, 'showOptions' => true])
+            ->assertDontSeeHtml('wire:name="extras"')
+            ->assertDontSeeHtml('wire:name="options"');
+
+        $this->assertArrayHasKey($this->portTaxes->id, app(BookingSession::class)->extras($this->entry->id()));
+        $this->assertArrayHasKey($option->id, app(BookingSession::class)->options($this->entry->id()));
+
+        // Back on the bookable search, the visitor books.
+        $results->call('checkout')->assertHasNoErrors('availability');
+
+        $reservation = Reservation::where('item_id', $this->entry->id())->firstOrFail();
+
+        Livewire::test(Checkout::class, ['enableExtrasStep' => false])
+            ->assertHasNoErrors(['reservation', 'extras', 'options'])
+            ->assertSet('step', 2);
+
+        $this->assertEquals('457.50', $reservation->fresh()->total->format());
+        $this->assertBookedAddons($reservation, $option, $value);
+    }
+
     // --- Restored selections ---
 
     /**
@@ -616,14 +883,14 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $double = $this->addDoubleRate();
 
         $results = $this->search($this->searchPayload(rate: $double->id), ['rates' => true]);
-        $this->extrasChild(['effectiveRateId' => $double->id])->call('toggleExtra', $this->portTaxes->id);
+        $this->extrasChild($results, ['effectiveRateId' => $double->id])->call('toggleExtra', $this->portTaxes->id);
 
         $extrasPayload = session('resrv-extras')['extras'];
 
         $this->assertEquals('55.00', $extrasPayload[$this->portTaxes->id]['price']);
 
-        // The results component holds the selection (replayed here as the browser would) and
-        // keeps persisting it to the session across the two rate switches.
+        // The results component shows the selection (replayed here as the browser would); the
+        // session keeps the child's prices across the two rate switches.
         $results->dispatch('extras-updated', $extrasPayload)
             ->dispatch('availability-search-updated', $this->searchPayload(rate: 'any'))
             ->dispatch('availability-search-updated', $this->searchPayload(rate: $this->single->id))
@@ -631,18 +898,16 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('55.00', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
 
-        $extras = $this->extrasChild(['effectiveRateId' => $this->single->id])
+        $extras = $this->extrasChild($results, ['effectiveRateId' => $this->single->id])
             ->assertDispatched('extras-updated');
 
         $this->assertEquals('27.50', $this->portTaxesPrice($extras));
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
-        // The child is the last writer here. In the page the results component rewrites the key
-        // with its own copy until the broadcast lands one round trip later; checkout() re-prices
-        // regardless (see the rate-card test).
+        // The child saves the prices it re-derived.
         $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
 
         // Mounted with the rate it prices under, the results event has nothing left to correct.
-        $extras->dispatch('availability-results-updated', rateId: $this->single->id)
+        $this->relayResults($results, $extras)
             ->assertNotDispatched('extras-updated');
 
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
@@ -654,7 +919,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         [$option, $value] = $this->createFixedOption();
 
         $results = $this->search($this->searchPayload(rate: $double->id), ['rates' => true]);
-        $this->optionsChild(['effectiveRateId' => $double->id])->call('selectOption', $option->id, $value->id);
+        $this->optionsChild($results, ['effectiveRateId' => $double->id])->call('selectOption', $option->id, $value->id);
 
         $optionsPayload = session('resrv-options')['options'];
 
@@ -667,15 +932,14 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $this->assertEquals('60.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
 
-        $options = $this->optionsChild(['effectiveRateId' => $this->single->id])
+        $options = $this->optionsChild($results, ['effectiveRateId' => $this->single->id])
             ->assertDispatched('options-updated');
 
         $this->assertEquals('30.00', $this->valuePrice($options, $option, $value));
         $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
-        // Last writer here; in the page the parent's copy wins until the broadcast lands.
         $this->assertEquals('30.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
 
-        $options->dispatch('availability-results-updated', rateId: $this->single->id)
+        $this->relayResults($results, $options)
             ->assertNotDispatched('options-updated');
 
         $this->assertEquals('30.00', $options->get('enabledOptions.options')->get($option->id)['price']);
@@ -688,14 +952,14 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
      */
     public function test_extras_child_mounted_without_the_resolved_rate_reprices_on_the_results_event()
     {
-        $this->search($this->searchPayload());
-        $this->extrasChild(['effectiveRateId' => $this->single->id])->call('toggleExtra', $this->portTaxes->id);
+        $results = $this->search($this->searchPayload());
+        $this->extrasChild($results, ['effectiveRateId' => $this->single->id])->call('toggleExtra', $this->portTaxes->id);
 
-        $extras = $this->extrasChild()->assertDispatched('extras-updated');
+        $extras = $this->extrasChild($results)->assertDispatched('extras-updated');
 
         $this->assertEquals('55.00', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
 
-        $extras->dispatch('availability-results-updated', rateId: $this->single->id)
+        $this->relayResults($results, $extras)
             ->assertDispatched('extras-updated');
 
         $this->assertEquals('27.50', $extras->get('enabledExtras.extras')->get($this->portTaxes->id)['price']);
@@ -711,18 +975,22 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $wifi = $this->createWifiExtra();
         [$option, $value] = $this->createPerdayOption();
 
-        $this->search($this->searchPayload());
-        $this->extrasChild(['effectiveRateId' => $this->single->id])->call('toggleExtra', $wifi->id);
-        $this->optionsChild(['effectiveRateId' => $this->single->id])->call('selectOption', $option->id, $value->id);
+        $results = $this->search($this->searchPayload());
+        $extras = $this->extrasChild($results, ['effectiveRateId' => $this->single->id])->call('toggleExtra', $wifi->id);
+        $options = $this->optionsChild($results, ['effectiveRateId' => $this->single->id])->call('selectOption', $option->id, $value->id);
 
-        $this->clearSearch();
+        // The results component keeps a copy of the selection for its price summary.
+        $this->relay($extras, 'extras-updated', $results);
+        $this->relay($options, 'options-updated', $results);
 
-        $extras = $this->extrasChild()->assertDispatched('extras-updated');
+        $this->clearSearch($results);
+
+        $extras = $this->extrasChild($results)->assertDispatched('extras-updated');
 
         $this->assertEquals('20.00', $extras->get('enabledExtras.extras')->get($wifi->id)['price']);
         $this->assertEquals('20.00', collect(session('resrv-extras')['extras'])->get($wifi->id)['price']);
 
-        $options = $this->optionsChild()->assertDispatched('options-updated');
+        $options = $this->optionsChild($results)->assertDispatched('options-updated');
 
         $this->assertEquals('45.50', $options->get('enabledOptions.options')->get($option->id)['price']);
         $this->assertEquals('45.50', collect(session('resrv-options')['options'])->get($option->id)['price']);
@@ -738,9 +1006,9 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $double = $this->addDoubleRate();
         [$option, $value] = $this->createFixedOption();
 
-        $this->search($this->searchPayload(rate: $double->id), ['rates' => true]);
-        $this->extrasChild(['effectiveRateId' => $double->id])->call('toggleExtra', $this->portTaxes->id);
-        $this->optionsChild(['effectiveRateId' => $double->id])->call('selectOption', $option->id, $value->id);
+        $results = $this->search($this->searchPayload(rate: $double->id), ['rates' => true]);
+        $this->extrasChild($results, ['effectiveRateId' => $double->id])->call('toggleExtra', $this->portTaxes->id);
+        $this->optionsChild($results, ['effectiveRateId' => $double->id])->call('selectOption', $option->id, $value->id);
 
         $this->assertEquals('55.00', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
         $this->assertEquals('60.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
@@ -771,8 +1039,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     /**
      * Add-ons picked under the 'double' rate, then "Any rate" and the 'single' rate card's book
      * button. checkoutRate() books straight from the all-rates listing, where no child is
-     * rendered to re-price the selection, so the results component re-prices it under the rate
-     * being booked before the checkout reads it from the session.
+     * rendered to re-price the selection, so the session still holds the 'double' prices; the
+     * checkout re-prices them under the rate being booked.
      */
     public function test_rate_card_checkout_reprices_the_selected_add_ons_under_the_booked_rate()
     {
@@ -787,8 +1055,8 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             'showOptions' => true,
         ]);
 
-        $this->extrasChild(['effectiveRateId' => $double->id])->call('toggleExtra', $this->portTaxes->id);
-        $this->optionsChild(['effectiveRateId' => $double->id])->call('selectOption', $option->id, $value->id);
+        $this->extrasChild($results, ['effectiveRateId' => $double->id])->call('toggleExtra', $this->portTaxes->id);
+        $this->optionsChild($results, ['effectiveRateId' => $double->id])->call('selectOption', $option->id, $value->id);
 
         $extrasPayload = session('resrv-extras')['extras'];
         $optionsPayload = session('resrv-options')['options'];
@@ -802,15 +1070,12 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->assertHasNoErrors();
 
         // The all-rates listing renders neither child (a previously rendered one would come back
-        // as a stub carrying wire:name), so nothing but checkout() can re-price the selection.
+        // as a stub carrying wire:name), so nothing but the checkout can re-price the selection.
         $this->assertEmpty(data_get($results->snapshot, 'memo.children'));
         $results->assertDontSeeHtml('wire:name="extras"')
             ->assertDontSeeHtml('wire:name="options"')
             ->call('checkoutRate', (string) $this->single->id)
             ->assertHasNoErrors('availability');
-
-        $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
-        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
 
         $reservation = Reservation::where('item_id', $this->entry->id())->firstOrFail();
 
@@ -822,12 +1087,13 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->assertSet('step', 2);
 
         $this->assertEquals('457.50', $reservation->fresh()->total->format());
+        $this->assertBookedAddons($reservation, $option, $value);
     }
 
     /**
-     * checkout() re-prices whatever selection it holds, so stored amounts that do not belong to
-     * the booking (planted here as if priced per berth) are corrected before the reservation is
-     * created and the session is handed to the checkout.
+     * The checkout re-prices whatever selection the session holds, so stored amounts that do not
+     * belong to the booking (planted here as if priced per berth) are corrected before the
+     * reservation's add-on lines are written.
      */
     public function test_checkout_reprices_a_stale_selection_before_booking()
     {
@@ -835,30 +1101,50 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
         $this->createCheckoutEntry();
         [$option, $value] = $this->createFixedOption();
 
-        $this->search($this->searchPayload())
-            ->dispatch('extras-updated', [
+        session([
+            'resrv-extras' => ['entry' => $this->entry->id(), 'extras' => [
                 $this->portTaxes->id => ['id' => $this->portTaxes->id, 'price' => '55.00', 'name' => 'Port taxes', 'quantity' => 1],
-            ])
-            ->dispatch('options-updated', [
+            ]],
+            'resrv-options' => ['entry' => $this->entry->id(), 'options' => [
                 $option->id => ['id' => $option->id, 'value' => $value->id, 'price' => '60.00', 'optionName' => $option->name, 'valueName' => $value->name],
-            ])
+            ]],
+        ]);
+
+        $this->search($this->searchPayload())
             ->call('checkout')
             ->assertHasNoErrors('availability');
 
-        $this->assertEquals('27.50', collect(session('resrv-extras')['extras'])->get($this->portTaxes->id)['price']);
-        $this->assertEquals('30.00', collect(session('resrv-options')['options'])->get($option->id)['price']);
+        $reservation = Reservation::where('item_id', $this->entry->id())->firstOrFail();
 
         Livewire::test(Checkout::class, ['enableExtrasStep' => false])
             ->assertHasNoErrors(['reservation', 'extras', 'options'])
             ->assertSet('step', 2);
 
-        $this->assertEquals('457.50', Reservation::where('item_id', $this->entry->id())->firstOrFail()->total->format());
+        $this->assertEquals('457.50', $reservation->fresh()->total->format());
+        $this->assertBookedAddons($reservation, $option, $value);
+    }
+
+    /** Port taxes at 27.50 and the fixed option value at 30.00: the 'single' rate's prices at quantity 2. */
+    protected function assertBookedAddons(Reservation $reservation, Option $option, OptionValue $value): void
+    {
+        $this->assertDatabaseHas('resrv_reservation_extra', [
+            'reservation_id' => $reservation->id,
+            'extra_id' => $this->portTaxes->id,
+            'quantity' => 1,
+            'price' => '27.50',
+        ]);
+        $this->assertDatabaseHas('resrv_reservation_option', [
+            'reservation_id' => $reservation->id,
+            'option_id' => $option->id,
+            'value' => $value->id,
+        ]);
+        $this->assertEquals('57.50', $reservation->fresh()->extraCharges()->format());
     }
 
     /**
-     * A selection whose extra no longer exists (deleted in the CP after it was picked) keeps its
-     * stored price through checkout(); the checkout page then rejects it with an extras error
-     * instead of pricing it as free or failing on a missing model.
+     * A selection whose extra no longer exists (deleted in the CP after it was picked) reaches the
+     * checkout page with its stored price, which rejects it with an extras error instead of
+     * pricing it as free or failing on a missing model.
      */
     public function test_checkout_keeps_the_stored_price_of_a_selection_it_cannot_reprice()
     {
@@ -868,7 +1154,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
 
         $results = $this->search($this->searchPayload());
 
-        $this->extrasChild(['effectiveRateId' => $this->single->id])->call('toggleExtra', $gone->id);
+        $this->extrasChild($results, ['effectiveRateId' => $this->single->id])->call('toggleExtra', $gone->id);
 
         $gone->delete();
 
@@ -876,16 +1162,14 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->call('checkout')
             ->assertHasNoErrors('availability');
 
-        $this->assertEquals('20.00', collect(session('resrv-extras')['extras'])->get($gone->id)['price']);
-
         Livewire::test(Checkout::class, ['enableExtrasStep' => false])
             ->assertHasErrors('extras')
             ->assertSet('step', 1);
     }
 
     /**
-     * Re-pricing the add-ons validates the search (quantity bounds) like the availability check
-     * does, so a tampered quantity still ends as the inline availability error, not an exception.
+     * A tampered quantity with add-ons selected ends as the inline availability error, not an
+     * exception.
      */
     public function test_checkout_reports_an_out_of_range_quantity_as_an_availability_error()
     {

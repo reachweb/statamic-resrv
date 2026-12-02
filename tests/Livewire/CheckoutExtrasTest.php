@@ -28,6 +28,7 @@ use Reach\StatamicResrv\Models\Option;
 use Reach\StatamicResrv\Models\OptionValue;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Support\AddonQuote;
+use Reach\StatamicResrv\Support\BookingSession;
 use Reach\StatamicResrv\Tags\ResrvCheckoutRedirect;
 use Reach\StatamicResrv\Tests\CreatesEntries;
 use Reach\StatamicResrv\Tests\TestCase;
@@ -189,7 +190,7 @@ class CheckoutExtrasTest extends TestCase
     }
 
     // The checkout-complete page asks a customer whose payment failed to try again, so going back
-    // must resume the checkout. A coupon change there makes Extras re-read the session search.
+    // must resume the checkout, coupon changes included.
     public function test_the_checkout_resumes_after_a_failed_payment()
     {
         $this->reservation->update(['payment_gateway' => 'fake', 'payment_id' => 'pi_failed']);
@@ -394,10 +395,63 @@ class CheckoutExtrasTest extends TestCase
         ]);
     }
 
-    // The same carried-over selection with the extras step disabled: Checkout re-prices the session
-    // extras on mount, before the validation that rejects them. A custom-priced extra of another
-    // entry finds no custom field in this reservation's customer data, so re-pricing it must not
-    // throw out of mount() — the selection has to reach the validation and get its extras error.
+    // A selection belongs to the entry it was made for. Another entry's results page and checkout
+    // start without it, even when that entry offers the same extra.
+    public function test_a_selection_made_for_another_entry_is_ignored_by_extras_and_the_checkout()
+    {
+        Blueprint::setDirectory(__DIR__.'/../../resources/blueprints');
+
+        $entryB = $this->entries->get('two-available');
+        $extraId = $this->extras->first()->id;
+
+        ResrvEntry::whereItemId($entryB->id())->extras()->attach($extraId);
+
+        // Picked on the first entry's checkout page.
+        Livewire::test(Extras::class, ['reservation' => $this->reservation])
+            ->call('toggleExtra', $extraId);
+
+        $this->assertArrayHasKey($extraId, app(BookingSession::class)->extras($this->entries->first()->id()));
+
+        $reservation = Reservation::factory()->create([
+            'price' => '100.00',
+            'payment' => '100.00',
+            'item_id' => $entryB->id(),
+        ]);
+
+        session(['resrv_reservation' => $reservation->id]);
+
+        $checkout = Livewire::test(Checkout::class, ['enableExtrasStep' => false])
+            ->assertHasNoErrors()
+            ->assertSet('step', 2);
+
+        $this->assertTrue($checkout->get('enabledExtras.extras')->isEmpty());
+        $this->assertEquals('100.00', $reservation->fresh()->total->format());
+        $this->assertDatabaseMissing('resrv_reservation_extra', ['reservation_id' => $reservation->id]);
+
+        $results = Livewire::test(AvailabilityResults::class, ['entry' => $entryB->id()])
+            ->dispatch('availability-search-updated', [
+                'dates' => [
+                    'date_start' => $this->date->toISOString(),
+                    'date_end' => $this->date->copy()->addDays(2)->toISOString(),
+                ],
+                'quantity' => 1,
+                'rate' => null,
+            ])
+            ->assertHasNoErrors();
+
+        $extras = Livewire::test(Extras::class, ['entryId' => $entryB->id(), 'data' => $results->get('data')])
+            ->assertNotDispatched('extras-updated');
+
+        $this->assertNotNull($extras->extras->firstWhere('id', $extraId));
+        $this->assertFalse($extras->instance()->isExtraSelected($extraId));
+    }
+
+    // A session written by v6.6.0 or earlier does not say which entry a selection was made for,
+    // so during the upgrade one can still reach another entry's checkout with the extras step
+    // disabled. Checkout re-prices the session extras on mount, before the validation that rejects
+    // them. A custom-priced extra of another entry finds no custom field in this reservation's
+    // customer data, so re-pricing it must not throw out of mount() — the selection has to reach
+    // the validation and get its extras error.
     public function test_it_rejects_a_custom_extra_carried_over_from_another_entry_when_the_extras_step_is_disabled()
     {
         Blueprint::setDirectory(__DIR__.'/../../resources/blueprints');
@@ -415,6 +469,9 @@ class CheckoutExtrasTest extends TestCase
             ->call('toggleExtra', $extra->id);
 
         $this->assertEquals($extra->id, collect(session('resrv-extras')['extras'])->first()['id']);
+
+        // ...in a session that predates the entry the selection records...
+        session(['resrv-extras' => ['extras' => session('resrv-extras')['extras']]]);
 
         // ...then another entry is booked, whose customer data does not have it.
         $reservation = Reservation::factory()->create([
@@ -458,6 +515,52 @@ class CheckoutExtrasTest extends TestCase
             ->assertSet('step', 1);
 
         $this->assertDatabaseMissing('resrv_reservation_extra', ['reservation_id' => $this->reservation->id]);
+    }
+
+    // A custom extra multiplies by a guest count from the visitor's search, which a forged request
+    // can make negative. Multiplying by it would lower the total, and the checkout's own re-pricing
+    // would agree with it: show the extra at one unit's price and reject it at checkout instead.
+    public function test_a_custom_extra_never_multiplies_by_a_negative_customer_value()
+    {
+        Blueprint::setDirectory(__DIR__.'/../../resources/blueprints');
+
+        $entryId = $this->entries->first()->id();
+        $extra = ResrvExtra::factory()->custom()->create(); // 10 × adults
+        ResrvEntry::whereItemId($entryId)->extras()->attach($extra->id);
+
+        session([BookingSession::SEARCH => [
+            'dates' => ['date_start' => $this->date->toISOString(), 'date_end' => $this->date->copy()->addDays(2)->toISOString()],
+            'quantity' => 1,
+            'rate' => null,
+            'customer' => ['adults' => -5],
+        ]]);
+
+        $results = Livewire::test(AvailabilityResults::class, ['entry' => $entryId])->assertHasNoErrors();
+
+        Livewire::test(Extras::class, ['entryId' => $entryId, 'data' => $results->get('data')])
+            ->call('toggleExtra', $extra->id)
+            ->assertSet('enabledExtras.extras.'.$extra->id.'.price', '10.00');
+
+        // The reservation keeps the search's guests as its customer data.
+        $reservation = Reservation::factory()->for(Customer::factory()->withGuests(-5))->create([
+            'price' => '100.00',
+            'payment' => '100.00',
+            'item_id' => $entryId,
+        ]);
+
+        session(['resrv_reservation' => $reservation->id]);
+
+        // The checkout page's Extras re-prices the selection made next to the results for the reservation.
+        $extras = Livewire::test(Extras::class, ['reservation' => $reservation])
+            ->assertSet('enabledExtras.extras.'.$extra->id.'.price', '10.00');
+
+        Livewire::test(Checkout::class)
+            ->dispatch('extras-updated', $extras->get('enabledExtras.extras')->all())
+            ->call('handleFirstStep')
+            ->assertHasErrors(['extras' => 'The extra "'.$extra->name.'" is not available for this reservation.'])
+            ->assertSet('step', 1);
+
+        $this->assertDatabaseMissing('resrv_reservation_extra', ['reservation_id' => $reservation->id]);
     }
 
     // An extra whose category was unpublished after selection disappears from the list and must be
