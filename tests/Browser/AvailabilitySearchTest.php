@@ -7,7 +7,7 @@ use Laravel\Dusk\Browser;
 /**
  * AvailabilitySearch — the richest Alpine surface in the addon. These drive the
  * reachweb/alpine-calendar, the entangled quantity stepper, the rates <select>,
- * the live auto-dispatch and #[Session] persistence in a REAL browser — exactly
+ * the live auto-dispatch and #[SessionForm] persistence in a REAL browser — exactly
  * the JS/DOM behaviours the 328 headless Livewire tests can only approximate.
  * Validation/pricing/state rules stay headless; here we confirm they RENDER.
  *
@@ -156,7 +156,7 @@ class AvailabilitySearchTest extends BrowserTestCase
             $picked = $browser->value('[name=datepicker]');
             $this->assertNotEmpty($picked);
 
-            // A real page reload: #[Session('resrv-search')] is FILE-backed, so the
+            // A real page reload: #[SessionForm('resrv-search')] is FILE-backed, so the
             // dates and the resolved results must come back without re-picking
             // (Gotcha #4 — array session would reset the cart here and 404 checkout).
             $browser->refresh()

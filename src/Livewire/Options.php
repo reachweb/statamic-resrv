@@ -156,8 +156,8 @@ class Options extends Component
     /**
      * Whether the current context can price the selection. A reservation and a cart carry their
      * own dates; a search needs some: pricing a dateless one (the calendar's clear button, a
-     * page rendered before any search) would store per-day values at 0.00 (duration 0) in the
-     * shared session, and the checkout would trust that amount.
+     * page rendered before any search) would show and save per-day values at 0.00 (duration 0).
+     * The checkout re-prices the selection for the booking, so it never books that amount.
      */
     protected function canPriceSelection(): bool
     {

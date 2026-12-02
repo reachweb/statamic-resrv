@@ -12,7 +12,8 @@ use Statamic\Facades\Site;
 /**
  * The frontend booking state Resrv keeps in the visitor's session. Every read of these keys goes
  * through this class, so it is the one place that knows their shapes, including the form objects
- * Livewire's #[Session] stored in v6.6.0 and earlier.
+ * Livewire's #[Session] stored in v6.6.0 and earlier. The one exception is the search bars'
+ * #[SessionForm('resrv-search')], which restores and saves their own form under SEARCH.
  */
 final class BookingSession
 {

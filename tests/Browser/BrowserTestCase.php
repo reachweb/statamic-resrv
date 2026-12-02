@@ -68,7 +68,7 @@ abstract class BrowserTestCase extends TestCase
 
     /**
      * Give every browser test a clean cart. The frontend persists its
-     * search/reservation cart in #[Session('resrv-search')] keys backed by the
+     * search/reservation cart in session keys ('resrv-search' and the like) backed by the
      * FILE session driver (Gotcha #4) — and, unlike the truncated DB, those session
      * files survive across Dusk tests, so a date/rate left by one test would leak
      * into the next (e.g. a stale far-future date moves the calendar view off the

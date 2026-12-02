@@ -190,7 +190,7 @@ class CheckoutExtrasTest extends TestCase
     }
 
     // The checkout-complete page asks a customer whose payment failed to try again, so going back
-    // must resume the checkout. A coupon change there makes Extras re-read the session search.
+    // must resume the checkout, coupon changes included.
     public function test_the_checkout_resumes_after_a_failed_payment()
     {
         $this->reservation->update(['payment_gateway' => 'fake', 'payment_id' => 'pi_failed']);

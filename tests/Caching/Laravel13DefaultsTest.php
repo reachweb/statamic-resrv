@@ -191,7 +191,7 @@ class Laravel13DefaultsTest extends TestCase
         $this->roundTripSession();
 
         // 3. Extras component mounts (just like availability-results.blade.php passes :data="$this->data"),
-        //    then handles toggleExtra + updateOnChange on subsequent requests (warm cache + JSON session).
+        //    then handles toggleExtra and the results event on subsequent requests (warm cache + JSON session).
         $extras = Livewire::test(Extras::class, [
             'entryId' => $entry->id(),
             'data' => $results->get('data'),
@@ -426,7 +426,7 @@ class Laravel13DefaultsTest extends TestCase
 
         $this->roundTripSession();
 
-        // 3. Extras + Options children select add-ons for the multi-cart (hydrating search from session).
+        // 3. Extras + Options children select add-ons for the multi-cart (pricing the cart from the session).
         Livewire::test(Extras::class, [
             'entryId' => $entry->id(),
             'useMultiSelections' => true,

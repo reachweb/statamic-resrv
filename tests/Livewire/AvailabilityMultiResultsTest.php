@@ -1060,7 +1060,7 @@ class AvailabilityMultiResultsTest extends TestCase
 
     /**
      * A selected extra deleted in the CP while it sits in the cart keeps its stored price when the
-     * cart changes (like AvailabilityResults::repriceEnabledAddons()); the checkout then rejects it
+     * cart changes, as AddonQuote::price() leaves a row it can't book; the checkout then rejects it
      * with an explicit extras error instead of the re-pricing fataling on the missing model.
      */
     public function test_reprice_keeps_the_stored_price_of_an_extra_deleted_after_selection()

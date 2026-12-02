@@ -70,10 +70,10 @@ class AvailabilityMultiResults extends Component
     public array $selections = [];
 
     /**
-     * Tracks which entry the persisted cart belongs to. Stored in session
-     * separately from the cart so we can detect entry switches in mount(),
-     * and so child components (Extras, Options) can scope their use of
-     * multi-cart selections to the entry that actually owns the cart.
+     * The session key that names the entry owning the cart.
+     *
+     * @deprecated Kept for code that reads the key through this class; use BookingSession::CART_OWNER,
+     *             or BookingSession::cart() to read the cart for an entry.
      */
     public const CART_OWNER_SESSION_KEY = BookingSession::CART_OWNER;
 
@@ -88,11 +88,10 @@ class AvailabilityMultiResults extends Component
         // that owns the cart. Wipe stale cart and add-on state when the
         // persisted cart belongs to a *different* entry, or to none at all
         // (because the previous cart was already converted into a reservation
-        // by checkout() — checkout() intentionally leaves resrv-extras/
-        // resrv-options behind so the Checkout component can copy them onto
-        // the reservation, and we are the ones cleaning them up on the next
-        // multi-results visit). No Extras/Options child renders without a
-        // cart to do it.
+        // by checkout(), which leaves resrv-extras/resrv-options behind for
+        // the Checkout component, and the visitor never reached the checkout
+        // complete page that forgets them). No Extras/Options child renders
+        // without a cart to do it.
         $this->selections = $session->cart($this->entryId);
         if (empty($this->selections)) {
             $session->forgetCart();
@@ -305,9 +304,10 @@ class AvailabilityMultiResults extends Component
             // selections + cart owner so the next multi-results visit starts
             // empty, but leave resrv-extras/resrv-options in session so the
             // Checkout component (specifically when enableExtrasStep === false)
-            // can copy them onto the reservation. mount() of the next visit to
-            // any multi-results page wipes the stale add-on state, since the
-            // cart owner no longer matches.
+            // can copy them onto the reservation. The checkout complete page
+            // forgets them once the booking is placed, and mount() of the next
+            // visit to any multi-results page wipes them too, since it finds
+            // no cart.
             $this->selections = [];
             app(BookingSession::class)->forgetCart();
 

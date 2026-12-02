@@ -7,9 +7,10 @@ use Reach\StatamicResrv\Models\Rate;
 
 /**
  * Cross-collection rate reconciliation across REAL browser navigations — the one thing
- * the headless Livewire::test suite can only approximate. `#[Session('resrv-search')]`
- * is shared across every availability component AND across page loads, so a rate chosen
- * on one collection is carried to the next; `AvailabilityData::reconcileRate()` heals it:
+ * the headless Livewire::test suite can only approximate. The search bar saves its search
+ * under `resrv-search`, which every availability component reads AND which survives page
+ * loads, so a rate chosen on one collection is carried to the next; each component's
+ * `AvailabilityData::reconcileRate()` heals its own copy:
  * it drops a numeric rate not valid in the current context and auto-selects when exactly
  * one valid rate exists.
  *

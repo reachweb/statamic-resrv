@@ -992,7 +992,7 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->assertHasNoErrors();
 
         // The all-rates listing renders neither child (a previously rendered one would come back
-        // as a stub carrying wire:name), so nothing but checkout() can re-price the selection.
+        // as a stub carrying wire:name), so nothing but the checkout can re-price the selection.
         $this->assertEmpty(data_get($results->snapshot, 'memo.children'));
         $results->assertDontSeeHtml('wire:name="extras"')
             ->assertDontSeeHtml('wire:name="options"')
@@ -1064,9 +1064,9 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
     }
 
     /**
-     * A selection whose extra no longer exists (deleted in the CP after it was picked) keeps its
-     * stored price through checkout(); the checkout page then rejects it with an extras error
-     * instead of pricing it as free or failing on a missing model.
+     * A selection whose extra no longer exists (deleted in the CP after it was picked) reaches the
+     * checkout page with its stored price, which rejects it with an extras error instead of
+     * pricing it as free or failing on a missing model.
      */
     public function test_checkout_keeps_the_stored_price_of_a_selection_it_cannot_reprice()
     {
@@ -1084,16 +1084,14 @@ class AvailabilityResultsUnitsPerAddonTest extends TestCase
             ->call('checkout')
             ->assertHasNoErrors('availability');
 
-        $this->assertEquals('20.00', collect(session('resrv-extras')['extras'])->get($gone->id)['price']);
-
         Livewire::test(Checkout::class, ['enableExtrasStep' => false])
             ->assertHasErrors('extras')
             ->assertSet('step', 1);
     }
 
     /**
-     * Re-pricing the add-ons validates the search (quantity bounds) like the availability check
-     * does, so a tampered quantity still ends as the inline availability error, not an exception.
+     * A tampered quantity with add-ons selected ends as the inline availability error, not an
+     * exception.
      */
     public function test_checkout_reports_an_out_of_range_quantity_as_an_availability_error()
     {

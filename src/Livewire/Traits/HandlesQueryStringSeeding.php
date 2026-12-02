@@ -12,7 +12,7 @@ trait HandlesQueryStringSeeding
      * One-shot seed of the search from URL query parameters on the initial page
      * load (mount() never runs on subsequent Livewire requests). Supported:
      * ?date=Y-m-d (date_end derived), ?date_start=Y-m-d&date_end=Y-m-d, ?rate=<id|any>.
-     * URL params override the #[Session]-restored search; invalid values are
+     * URL params override the search restored from the session; invalid values are
      * silently ignored. Never redirects and never leaves validation errors.
      */
     protected function seedFromQueryString(): void
@@ -44,7 +44,7 @@ trait HandlesQueryStringSeeding
         }
 
         // Nothing to search without dates (URL-seeded or carried in the session);
-        // the seeded rate still preselects the control and persists via #[Session].
+        // the seeded rate still preselects the control and persists via #[SessionForm].
         if (! $this->data->hasDates()) {
             return;
         }
