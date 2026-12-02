@@ -13,6 +13,7 @@ use Reach\StatamicResrv\Models\Availability;
 use Reach\StatamicResrv\Models\Entry as ResrvEntry;
 use Reach\StatamicResrv\Models\Extra as ResrvExtra;
 use Reach\StatamicResrv\Models\FixedPricing;
+use Reach\StatamicResrv\Models\Option;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
 use Reach\StatamicResrv\Scopes\ResrvSearch;
@@ -566,5 +567,57 @@ class MultisiteAvailabilityTest extends TestCase
         $this->assertCount(1, $packages);
         $this->assertEquals(3, $packages[0]['days']);
         $this->assertEquals('250.00', $packages[0]['price']);
+    }
+
+    #[Test]
+    public function extras_augment_the_origin_extras_on_a_localized_entry()
+    {
+        $this->createMultisiteEntry();
+
+        $extra = ResrvExtra::factory()->create(['slug' => 'breakfast']);
+        ResrvEntry::whereItemId($this->originEntry->id())->extras()->attach($extra->id);
+
+        $origin = $this->augment('resrv_extras', $this->originEntry);
+
+        $this->assertSame(['breakfast'], array_keys($origin));
+        $this->assertSame($origin, $this->augment('resrv_extras', $this->localizedEntry));
+    }
+
+    #[Test]
+    public function options_augment_the_origin_options_on_a_localized_entry()
+    {
+        $this->createMultisiteEntry();
+
+        Option::factory()->create(['item_id' => $this->originEntry->id(), 'slug' => 'transfer']);
+
+        $origin = $this->augment('resrv_options', $this->originEntry);
+
+        $this->assertSame(['transfer'], array_keys($origin));
+        $this->assertSame($origin, $this->augment('resrv_options', $this->localizedEntry));
+    }
+
+    #[Test]
+    public function cutoff_augments_the_origin_rules_on_a_localized_entry()
+    {
+        $this->createMultisiteEntry();
+
+        Config::set('resrv-config.enable_cutoff_rules', true);
+        $rules = ['enable_cutoff' => true, 'default_starting_time' => '16:00', 'default_cutoff_hours' => 3];
+        $resrvEntry = ResrvEntry::whereItemId($this->originEntry->id());
+        $resrvEntry->options = ['cutoff_rules' => $rules];
+        $resrvEntry->save();
+
+        $origin = $this->augment('resrv_cutoff', $this->originEntry, $rules);
+
+        $this->assertSame($rules, $origin);
+        $this->assertSame($origin, $this->augment('resrv_cutoff', $this->localizedEntry, $rules));
+    }
+
+    protected function augment(string $fieldtype, $entry, $value = null)
+    {
+        return (new Field($fieldtype, ['type' => $fieldtype]))
+            ->setParent($entry)
+            ->fieldtype()
+            ->augment($value);
     }
 }
