@@ -101,6 +101,11 @@ class AvailabilityMultiResults extends Component
         $this->enabledExtras->extras = collect($session->extras($this->entryId));
         $this->enabledOptions->options = collect($session->options($this->entryId));
 
+        // The selection was priced on the page it was made on, and may hold an extra no line's
+        // rate offers. Price it for the cart now: without the Extras panel (showExtras off) nothing
+        // else would before the visitor changes the cart.
+        $this->priceExtras();
+
         // A cart saved before the quantity cap, or before the maximum was lowered, can hold a
         // line that can never be booked.
         $this->dropUnbookableSelections();
@@ -403,13 +408,15 @@ class AvailabilityMultiResults extends Component
     }
 
     /**
-     * Price the selected extras for every stay in the cart. A selection the entry can no longer
-     * book keeps its stored price; the checkout rejects it with an explicit error.
+     * Price the selected extras for every stay in the cart. An extra no stay's rate offers is left
+     * out, as the cart's Extras drops it. Any other selection the entry can no longer book keeps
+     * its stored price; the checkout rejects it with an explicit error.
      */
     protected function priceExtras(): void
     {
         if (! empty($this->selections)) {
-            $this->enabledExtras->extras = (new AddonQuote($this->entryId, $this->selections))->price($this->enabledExtras->extras)['extras'];
+            $quote = new AddonQuote($this->entryId, $this->selections);
+            $this->enabledExtras->extras = $quote->price($quote->withoutHiddenExtras($this->enabledExtras->extras))['extras'];
         }
     }
 

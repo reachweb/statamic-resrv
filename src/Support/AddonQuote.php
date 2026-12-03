@@ -177,6 +177,25 @@ class AddonQuote
     }
 
     /**
+     * The extra rows without those whose extra a rate condition hides on every stay. A selection
+     * carried from another page, such as the session's from another rate, drops them: they aren't
+     * listed here, so the visitor could neither see nor untick them. price() still refuses one
+     * that is asked for.
+     */
+    public function withoutHiddenExtras(iterable $extras): Collection
+    {
+        $extras = collect($extras);
+        $selectable = $this->selectableExtras()->findMany($extras->pluck('id'))->keyBy('id');
+        $this->loadConditionRows($selectable->keys()->all());
+
+        return $extras->reject(function (array $row) use ($selectable) {
+            $extra = $selectable->get((int) ($row['id'] ?? 0));
+
+            return $extra && $this->staysOffering($extra) === [];
+        });
+    }
+
+    /**
      * The extras the entry's conditions require for any of the stays and the selection lacks, each
      * with the conditions' reasons: [extra id => Collection<string>].
      */

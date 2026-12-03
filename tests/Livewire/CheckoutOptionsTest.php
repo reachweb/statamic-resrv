@@ -175,6 +175,33 @@ class CheckoutOptionsTest extends TestCase
             ->assertSee('22.75');
     }
 
+    // An option unpublished after the visitor picked it is refused, and the error shows although no option is listed
+    public function test_it_shows_an_option_error_when_no_option_is_listed()
+    {
+        session(['resrv_reservation' => $this->reservation->id]);
+
+        $option = $this->options->first();
+        $value = $option->values->first();
+        $option->update(['published' => false]);
+
+        $checkout = Livewire::test(Checkout::class)
+            ->dispatch('options-updated', [$option->id => [
+                'id' => $option->id,
+                'value' => $value->id,
+                'price' => $value->price->format(),
+                'optionName' => $option->name,
+                'valueName' => $value->name,
+            ]])
+            ->call('handleFirstStep')
+            ->assertSet('step', 1);
+
+        $errors = $checkout->errors()->get('options');
+        $this->assertCount(1, $errors);
+
+        Livewire::test(Options::class, ['reservation' => $this->reservation, 'errors' => $errors])
+            ->assertSee($errors[0]);
+    }
+
     // Test that it gives an error at step 1 if a required option is not selected
     public function test_it_gives_an_error_if_required_option_is_not_selected()
     {
