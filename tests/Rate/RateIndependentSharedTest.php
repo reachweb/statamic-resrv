@@ -226,6 +226,28 @@ class RateIndependentSharedTest extends TestCase
         $this->assertSame('100.00', $baseRow->price->format());
     }
 
+    public function test_cp_update_changes_an_existing_override_price()
+    {
+        $setup = $this->createIndependentSharedSetup();
+
+        $payload = [
+            'statamic_id' => $setup['entry']->id(),
+            'date_start' => $setup['startDate']->toDateString(),
+            'date_end' => $setup['startDate']->toDateString(),
+            'price' => '60.00',
+            'available' => null,
+            'rate_ids' => [$setup['childRate']->id],
+        ];
+
+        $this->postJson(cp_route('resrv.availability.update'), $payload)->assertStatus(200);
+        $this->postJson(cp_route('resrv.availability.update'), [...$payload, 'price' => '75.00'])->assertStatus(200);
+
+        $overrides = RatePrice::where('rate_id', $setup['childRate']->id)->get();
+        $this->assertCount(1, $overrides);
+        $this->assertSame('75.00', $overrides->first()->price->format());
+        $this->assertSame($setup['startDate']->toDateString(), $overrides->first()->getRawOriginal('date'));
+    }
+
     public function test_cp_update_writes_available_to_base_for_shared_independent_rate()
     {
         $setup = $this->createIndependentSharedSetup();

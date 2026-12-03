@@ -2,6 +2,7 @@
 
 namespace Reach\StatamicResrv\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Reach\StatamicResrv\Facades\Price;
@@ -31,5 +32,15 @@ class RatePrice extends Model
     public function getPriceAttribute($value)
     {
         return Price::create($value);
+    }
+
+    /**
+     * Store a plain Y-m-d, like the availability rows and imports do. The `date` cast alone
+     * writes "Y-m-d 00:00:00", which SQLite keeps verbatim, so lookups and range ends by date
+     * would miss the row.
+     */
+    public function setDateAttribute($value): void
+    {
+        $this->attributes['date'] = Carbon::parse($value)->toDateString();
     }
 }
