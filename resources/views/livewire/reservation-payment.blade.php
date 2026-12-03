@@ -76,7 +76,7 @@
                         <p class="font-medium text-gray-500 break-words">
                             {{ trans('statamic-resrv::frontend.reservationPeriod') }}
                             @if ($reservation->rate_id && $reservation->rate)
-                            &middot; {{ $reservation->rate->title }}
+                            &middot; {{ $reservation->rate->titleFor() }}
                             @endif
                         </p>
                         <p class="text-gray-900">

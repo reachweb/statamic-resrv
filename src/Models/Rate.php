@@ -16,6 +16,9 @@ use Reach\StatamicResrv\Enums\CancellationPolicy;
 use Reach\StatamicResrv\Facades\Price;
 use Reach\StatamicResrv\Money\Price as PriceClass;
 use Reach\StatamicResrv\Scopes\OrderScope;
+use Statamic\Contracts\Entries\Entry as EntryContract;
+use Statamic\Facades\Entry as EntryFacade;
+use Statamic\Facades\Site;
 
 class Rate extends Model
 {
@@ -52,6 +55,8 @@ class Rate extends Model
         'title',
         'slug',
         'description',
+        'translations',
+        'linked_entry_id',
         'pricing_type',
         'base_rate_id',
         'modifier_type',
@@ -77,6 +82,7 @@ class Rate extends Model
     protected $casts = [
         'apply_to_all' => 'boolean',
         'published' => 'boolean',
+        'translations' => 'array',
         'refundable' => 'boolean',
         'require_price_override' => 'boolean',
         'date_start' => 'date',
@@ -130,6 +136,54 @@ class Rate extends Model
     public function dependentRates(): HasMany
     {
         return $this->hasMany(self::class, 'base_rate_id');
+    }
+
+    /**
+     * The base rates a shared rate draws from besides base_rate_id, such as the other time blocks
+     * a trip spans. A booking takes stock from base_rate_id and from each of these.
+     */
+    public function additionalBaseRates(): BelongsToMany
+    {
+        return $this->belongsToMany(self::class, 'resrv_rate_base_rates', 'rate_id', 'base_rate_id');
+    }
+
+    /**
+     * The rates whose availability rows a booking under this rate takes stock from: a shared
+     * rate's base rates (its own rows when it has no base), or this rate itself.
+     *
+     * @return list<int>
+     */
+    public function inventoryRateIds(): array
+    {
+        if (! $this->isShared()) {
+            return [(int) $this->id];
+        }
+
+        return collect([(int) ($this->base_rate_id ?? $this->id)])
+            ->merge($this->additionalBaseRateIds())
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The ids of additionalBaseRates(), or none for a rate that isn't shared.
+     *
+     * @return list<int>
+     */
+    public function additionalBaseRateIds(): array
+    {
+        if (! $this->isShared() || ! $this->exists) {
+            return [];
+        }
+
+        return $this->additionalBaseRates
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->reject(fn (int $id) => $id === (int) $this->base_rate_id)
+            ->sort()
+            ->values()
+            ->all();
     }
 
     public function reservations(): HasMany
@@ -217,6 +271,37 @@ class Rate extends Model
     public function hasIndependentSharedPricing(): bool
     {
         return $this->isShared() && ! $this->isRelative();
+    }
+
+    /** The title on $site (the current site when null), or the default site's when it has none. */
+    public function titleFor(?string $site = null): string
+    {
+        return $this->translated('title', $site) ?? $this->title;
+    }
+
+    /** The description on $site (the current site when null), or the default site's when it has none. */
+    public function descriptionFor(?string $site = null): ?string
+    {
+        return $this->translated('description', $site) ?? $this->description;
+    }
+
+    protected function translated(string $field, ?string $site): ?string
+    {
+        $value = $this->translations[$site ?? Site::current()->handle()][$field] ?? null;
+
+        return filled($value) ? $value : null;
+    }
+
+    /**
+     * The Statamic entry this rate is linked to, in any collection, on $site (the current site when
+     * null), or its origin when it has no localization there. Null without a link or once the entry
+     * is deleted.
+     */
+    public function linkedEntry(?string $site = null): ?EntryContract
+    {
+        $entry = $this->linked_entry_id ? EntryFacade::find($this->linked_entry_id) : null;
+
+        return $entry?->in($site ?? Site::current()->handle()) ?? $entry;
     }
 
     public function appliesToEntry(string $statamicId): bool

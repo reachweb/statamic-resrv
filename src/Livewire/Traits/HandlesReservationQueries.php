@@ -20,6 +20,7 @@ use Reach\StatamicResrv\Models\ChildReservation;
 use Reach\StatamicResrv\Models\Customer;
 use Reach\StatamicResrv\Models\Rate;
 use Reach\StatamicResrv\Models\Reservation;
+use Statamic\Facades\Site;
 
 trait HandlesReservationQueries
 {
@@ -103,6 +104,8 @@ trait HandlesReservationQueries
                     'date_end' => $this->data->dates['date_end'],
                     'quantity' => $this->data->quantity,
                     'rate_id' => $rateId,
+                    // The visitor's site: the emails and the CP show the rate's title in it.
+                    'site' => Site::current()->handle(),
                     'cancellation_policy' => $cancellation['policy']->value,
                     'free_cancellation_period' => $cancellation['period'],
                     'price' => data_get($this->availability, 'data.price'),
@@ -173,6 +176,7 @@ trait HandlesReservationQueries
                 'date_start' => $selections->min('date_start'),
                 'date_end' => $selections->max('date_end'),
                 'quantity' => $selections->sum('quantity'),
+                'site' => Site::current()->handle(),
                 'cancellation_policy' => $parentCancellation['policy']->value,
                 'free_cancellation_period' => $parentCancellation['period'],
                 'price' => $totalPrice->format(),

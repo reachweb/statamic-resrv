@@ -8,8 +8,10 @@ use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\On;
 use Livewire\Component;
+use Reach\StatamicResrv\Exceptions\AvailabilityException;
 use Reach\StatamicResrv\Livewire\Attributes\SessionForm;
 use Reach\StatamicResrv\Livewire\Forms\AvailabilityData;
+use Reach\StatamicResrv\Models\Availability;
 
 class AvailabilitySearch extends Component
 {
@@ -47,6 +49,19 @@ class AvailabilitySearch extends Component
     #[Locked]
     public bool $showAvailabilityOnCalendar = false;
 
+    /**
+     * With `rate`, the calendar shows that rate across these entries. Takes entry ids as an array
+     * or a comma-separated list, or an Entries field; holds their default-site ids after mount.
+     *
+     * @var list<string>
+     */
+    #[Locked]
+    public mixed $entries = [];
+
+    /** The rate the calendar shows across `entries`: its id or slug, and its id after mount when there are entries. */
+    #[Locked]
+    public int|string|null $rate = null;
+
     #[Locked]
     public array $calendarRules = [];
 
@@ -62,6 +77,13 @@ class AvailabilitySearch extends Component
 
     public function mount(): void
     {
+        $this->entries = $this->entryIdsFromParameter($this->entries);
+
+        // Without entries there is no collection to find a slug in, and the calendar shows nothing.
+        if ($this->entries !== [] && $this->rate !== null && $this->rate !== '') {
+            $this->rate = (int) $this->resolveRate($this->rate, $this->entries)->id;
+        }
+
         // A search without enableQuantity books one unit, even when its view renders a quantity
         // control of its own. The quantity lives in the shared 'resrv-search' session, so a guest's
         // pick on another page's quantity search would otherwise price and book this page's results.
@@ -96,6 +118,19 @@ class AvailabilitySearch extends Component
     public function availabilityCalendar(): array
     {
         if (! $this->showAvailabilityOnCalendar) {
+            return [];
+        }
+
+        if ($this->entries) {
+            if (! $this->rate) {
+                throw new AvailabilityException(__('You need to provide a rate to show the availability of several entries on the calendar.'));
+            }
+
+            return app(Availability::class)->getAvailabilityCalendarForEntries($this->entries, $this->rate);
+        }
+
+        // Only the calendar of several entries takes a rate: an empty Entries field leaves nothing to show.
+        if ($this->rate && ! $this->entry) {
             return [];
         }
 

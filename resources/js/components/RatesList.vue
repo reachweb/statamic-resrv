@@ -112,6 +112,12 @@
                                         <div class="flex items-center gap-2">
                                             <Badge v-if="child.pricing_type === 'relative'" :text="__('Relative')" size="sm" variant="info" />
                                             <Badge v-if="child.availability_type === 'shared'" :text="__('Shared')" size="sm" variant="info" />
+                                            <Badge
+                                                v-for="block in (child.additional_base_rates ?? [])"
+                                                :key="block.id"
+                                                :text="'+ ' + block.title"
+                                                size="sm"
+                                            />
                                             <Dropdown>
                                                 <DropdownMenu>
                                                     <DropdownItem :text="__('Edit')" icon="pencil" @click="edit(child)" />
@@ -141,6 +147,7 @@
             :all-rates="props.rates"
             :collections="props.collections"
             :selected-collection="selectedCollection"
+            :sites="props.sites"
             @closed="togglePanel"
             @saved="togglePanel"
         />
@@ -169,6 +176,7 @@ const props = defineProps({
     collections: { type: Array, required: true },
     initialSelectedCollection: { type: String, default: null },
     rates: { type: Array, default: () => [] },
+    sites: { type: Array, default: () => [] },
 });
 
 const toast = useToast();

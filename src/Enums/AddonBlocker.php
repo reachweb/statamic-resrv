@@ -15,6 +15,8 @@ enum AddonBlocker: string
     case ExtraOverMaximum = 'extra_over_maximum';
     /** A custom-priced extra whose customer field is missing or not a number. */
     case ExtraCustomPriceMissing = 'extra_custom_price_missing';
+    /** A rate condition hides the extra on the rate of every stay. */
+    case ExtraHiddenForRate = 'extra_hidden_for_rate';
     /** Not one of the entry's published options. */
     case OptionUnavailable = 'option_unavailable';
     /** Not a published value of the option. */

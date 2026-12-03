@@ -402,6 +402,21 @@ class ManualReservationCreator
         )->first();
         $available = $stockRow ? (int) $stockRow->available : 0;
 
+        // A shared rate that draws from several base rates (time blocks) has as many units left
+        // as its scarcest base.
+        foreach ($data['rate_id'] ? $repository->resolveAdditionalBaseRateIds((int) $data['rate_id']) : [] as $baseRateId) {
+            $baseRow = $repository->itemAvailableBetween(
+                date_start: $this->date_start,
+                date_end: $this->date_end,
+                duration: $this->duration,
+                quantity: 1,
+                statamic_id: $itemId,
+                rateId: $baseRateId,
+            )->first();
+
+            $available = min($available, $baseRow ? (int) $baseRow->available : 0);
+        }
+
         // A shared rate reads its base pool's stock, but its own max_available cap can admit
         // fewer — report the tighter figure so the count agrees with the availability status.
         $rateCapacity = $data['rate_id'] ? $repository->remainingMaxAvailable((int) $data['rate_id'], $this->date_start, $this->date_end) : null;
@@ -828,6 +843,7 @@ class ManualReservationCreator
             AddonBlocker::ExtraQuantityBelowOne => __('The extra quantity must be at least 1.'),
             AddonBlocker::ExtraNotMultiple, AddonBlocker::ExtraOverMaximum => $blocker['extra']->quantityError((int) $blocker['row']['quantity']),
             AddonBlocker::ExtraCustomPriceMissing => __('The extra ":name" could not be priced — check its custom-price field on the customer form.', ['name' => $blocker['extra']->name]),
+            AddonBlocker::ExtraHiddenForRate => __('The extra ":name" is not offered with this rate.', ['name' => $blocker['extra']->name]),
             AddonBlocker::OptionUnavailable => __('The selected option does not belong to this entry.'),
             AddonBlocker::OptionValueUnavailable => __('The selected option value is no longer available.'),
         };
@@ -874,6 +890,7 @@ class ManualReservationCreator
             'extra_not_selected' => __('Required unless :extra is selected.', ['extra' => $this->extraNames(collect([$value]))->first()]),
             'extra_in_category_selected' => __('Required because an extra from :category is selected.', ['category' => $this->categoryName($value)]),
             'no_extra_in_category_selected' => __('Required unless an extra from :category is selected.', ['category' => $this->categoryName($value)]),
+            'rate' => __('Required for this rate.'),
             default => null,
         };
     }

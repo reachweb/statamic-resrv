@@ -48,6 +48,20 @@
                 <Field v-if="typeIsCategory(index)" :label="__('Category')" :error="errors['conditions.' + index + '.value']?.[0]">
                     <Select v-model="conditionsForm[index].value" :options="categoryOptions" />
                 </Field>
+                <Field
+                    v-if="typeIsRate(index)"
+                    :label="__('Rates')"
+                    :instructions="__('Checked when the visitor books, so the extra can\'t be added on any other rate.')"
+                    :error="errors['conditions.' + index + '.value']?.[0]"
+                >
+                    <Combobox
+                        multiple
+                        :close-on-select="false"
+                        :placeholder="__('Select rates')"
+                        v-model="conditionsForm[index].value"
+                        :options="rateOptions"
+                    />
+                </Field>
             </div>
             <Button icon="trash" variant="ghost" :aria-label="__('Remove')" @click="remove(index)" />
         </div>
@@ -58,8 +72,9 @@
 </template>
 
 <script setup>
-import { Button, DateRangePicker, Field, Input, Select } from '@statamic/cms/ui';
+import { Button, Combobox, DateRangePicker, Field, Input, Select } from '@statamic/cms/ui';
 import { computed, onMounted, ref, watch } from 'vue';
+import axios from 'axios';
 import { normalizeInputOptions } from '../composables/useInputOptions.js';
 import { toCalendarDate, toIsoString } from '../composables/useDateRangeModel.js';
 
@@ -72,6 +87,7 @@ const props = defineProps({
 const emit = defineEmits(['updated']);
 
 const conditionsForm = ref([]);
+const rates = ref([]);
 
 // Stable client-only key so v-for row identity survives mid-list removals
 // (index keys would shift stateful child fieldtypes onto the wrong row).
@@ -93,6 +109,7 @@ const typeOptions = computed(() => normalizeInputOptions({
     extra_not_selected: __('Extra is not selected'),
     extra_in_category_selected: __('Extra in category is selected'),
     no_extra_in_category_selected: __('No extra in category is selected'),
+    rate: __('Rate is one of'),
 }));
 
 const comparisonOptions = computed(() => normalizeInputOptions({
@@ -133,6 +150,15 @@ const categoryOptions = computed(() => {
     return out;
 });
 
+// Every rate, named with its collection when the site has rates in more than one.
+const rateOptions = computed(() => {
+    const severalCollections = new Set(rates.value.map((rate) => rate.collection)).size > 1;
+    return rates.value.map((rate) => ({
+        value: rate.id,
+        label: severalCollections ? `${rate.title} (${rate.collection})` : rate.title,
+    }));
+});
+
 // Fires on every edit and once on mount: the onMounted reassignment below is a
 // tracked change, so the parent stays in sync without a separate mount-time emit.
 watch(conditionsForm, (conditions) => {
@@ -145,6 +171,9 @@ onMounted(() => {
         // conditions array in place before the user saves (or when they cancel).
         conditionsForm.value = Array.isArray(props.data) ? props.data.map((condition) => ({ ...condition, _key: nextKey++ })) : [];
     }
+    axios.get(cp_url('resrv/rates/index')).then((response) => {
+        rates.value = response.data;
+    });
 });
 
 function add() {
@@ -188,6 +217,10 @@ function typeIsCategory(index) {
     return t === 'extra_in_category_selected' || t === 'no_extra_in_category_selected';
 }
 
+function typeIsRate(index) {
+    return conditionsForm.value[index].type === 'rate';
+}
+
 function handleDates(conditions) {
     // Drop the client-only _key; the backend rejects unknown condition keys.
     return conditions.map(({ _key, ...condition }) => {
@@ -226,7 +259,8 @@ function rowDateError(index) {
 
 function clearValues(index) {
     const row = conditionsForm.value[index];
-    row.value = '';
+    // A rate condition holds a list of rate ids.
+    row.value = row.type === 'rate' ? [] : '';
     row.comparison = '';
     row.date_start = '';
     row.date_end = '';

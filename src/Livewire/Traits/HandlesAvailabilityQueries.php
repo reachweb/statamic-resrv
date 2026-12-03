@@ -223,7 +223,8 @@ trait HandlesAvailabilityQueries
 
         foreach ($selections as $selection) {
             $rateId = $selection['rate_id'];
-            $baseRateId = $repository->resolveBaseRateId($rateId);
+            // A shared rate can draw from several base rates (time blocks): it adds demand to each.
+            $baseRateIds = $repository->resolveInventoryRateIds($rateId);
             $start = Carbon::parse($selection['date_start']);
             $end = Carbon::parse($selection['date_end']);
 
@@ -231,7 +232,9 @@ trait HandlesAvailabilityQueries
             // matching the availability system's date < date_end convention.
             for ($date = $start->copy(); $date->lt($end); $date->addDay()) {
                 $dateStr = $date->toDateString();
-                $demandByBaseRate[$baseRateId][$dateStr] = ($demandByBaseRate[$baseRateId][$dateStr] ?? 0) + $selection['quantity'];
+                foreach ($baseRateIds as $baseRateId) {
+                    $demandByBaseRate[$baseRateId][$dateStr] = ($demandByBaseRate[$baseRateId][$dateStr] ?? 0) + $selection['quantity'];
+                }
                 $demandByRate[$rateId][$dateStr] = ($demandByRate[$rateId][$dateStr] ?? 0) + $selection['quantity'];
             }
         }

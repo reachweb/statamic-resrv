@@ -455,6 +455,122 @@ class RateCpTest extends TestCase
         $this->assertDatabaseHas('resrv_rates', ['id' => $baseRate->id, 'deleted_at' => null]);
     }
 
+    protected function timeBlocks(): array
+    {
+        return collect(['morning', 'afternoon', 'evening'])
+            ->mapWithKeys(fn ($slug) => [$slug => Rate::factory()->create(['collection' => 'pages', 'slug' => $slug, 'published' => false])])
+            ->all();
+    }
+
+    protected function cruisePayload(array $overrides = []): array
+    {
+        return array_merge([
+            'collection' => 'pages',
+            'apply_to_all' => true,
+            'title' => 'Full day',
+            'slug' => 'full-day',
+            'pricing_type' => 'independent',
+            'availability_type' => 'shared',
+            'require_price_override' => true,
+            'published' => true,
+        ], $overrides);
+    }
+
+    public function test_a_shared_rate_can_draw_from_several_unpublished_base_rates()
+    {
+        $item = $this->makeStatamicItemWithResrvAvailabilityField();
+        $blocks = $this->timeBlocks();
+
+        $this->post(cp_route('resrv.rate.store'), $this->cruisePayload([
+            'base_rate_id' => $blocks['morning']->id,
+            'additional_base_rate_ids' => [$blocks['afternoon']->id],
+        ]))->assertStatus(200);
+
+        $cruise = Rate::where('slug', 'full-day')->first();
+        $this->assertSame([(int) $blocks['morning']->id, (int) $blocks['afternoon']->id], $cruise->inventoryRateIds());
+
+        $this->patch(cp_route('resrv.rate.update', $cruise->id), $this->cruisePayload([
+            'base_rate_id' => $blocks['morning']->id,
+            'additional_base_rate_ids' => [$blocks['afternoon']->id, $blocks['evening']->id],
+        ]))->assertStatus(200);
+
+        $this->assertSame(
+            [(int) $blocks['morning']->id, (int) $blocks['afternoon']->id, (int) $blocks['evening']->id],
+            $cruise->fresh()->inventoryRateIds(),
+        );
+
+        // The listing carries the picked bases for the rate form, and the availability UI gets
+        // every block it needs to edit.
+        $listed = collect($this->get(cp_route('resrv.rate.index', ['collection' => 'pages']))->json())->firstWhere('slug', 'full-day');
+        $this->assertSame(['afternoon', 'evening'], collect($listed['additional_base_rates'])->pluck('slug')->sort()->values()->all());
+
+        $forEntry = collect($this->get(cp_route('resrv.rate.forEntry', $item->id()))->json())->pluck('slug')->sort()->values()->all();
+        $this->assertSame(['afternoon', 'evening', 'full-day', 'morning'], $forEntry);
+
+        // Leaving the field out keeps the bases; an empty list removes them.
+        $this->patch(cp_route('resrv.rate.update', $cruise->id), $this->cruisePayload(['base_rate_id' => $blocks['morning']->id]))->assertStatus(200);
+        $this->assertCount(3, $cruise->fresh()->inventoryRateIds());
+
+        $this->patch(cp_route('resrv.rate.update', $cruise->id), $this->cruisePayload([
+            'base_rate_id' => $blocks['morning']->id,
+            'additional_base_rate_ids' => [],
+        ]))->assertStatus(200);
+        $this->assertSame([(int) $blocks['morning']->id], $cruise->fresh()->inventoryRateIds());
+    }
+
+    public function test_additional_base_rates_must_be_plain_rates_of_the_same_collection_on_a_shared_rate()
+    {
+        $this->withExceptionHandling();
+        $this->makeStatamicItemWithResrvAvailabilityField();
+        $blocks = $this->timeBlocks();
+
+        $otherCollection = Rate::factory()->create(['collection' => 'rooms', 'slug' => 'other']);
+        $shared = Rate::factory()->shared()->create(['collection' => 'pages', 'slug' => 'sunset', 'base_rate_id' => $blocks['evening']->id]);
+
+        foreach ([$otherCollection->id, $shared->id] as $invalid) {
+            $this->postJson(cp_route('resrv.rate.store'), $this->cruisePayload([
+                'base_rate_id' => $blocks['morning']->id,
+                'additional_base_rate_ids' => [$invalid],
+            ]))->assertStatus(422)->assertJsonValidationErrors('additional_base_rate_ids.0');
+        }
+
+        // Only a shared rate draws from base rates' stock.
+        $this->postJson(cp_route('resrv.rate.store'), $this->cruisePayload([
+            'availability_type' => 'independent',
+            'additional_base_rate_ids' => [$blocks['afternoon']->id],
+        ]))->assertStatus(422)->assertJsonValidationErrors('additional_base_rate_ids');
+
+        $this->assertNull(Rate::where('slug', 'full-day')->first());
+    }
+
+    public function test_cannot_delete_a_rate_another_rate_draws_from()
+    {
+        $this->withExceptionHandling();
+        $this->makeStatamicItemWithResrvAvailabilityField();
+        $blocks = $this->timeBlocks();
+
+        $cruise = Rate::factory()->shared()->create(['collection' => 'pages', 'slug' => 'full-day', 'base_rate_id' => $blocks['morning']->id]);
+        $cruise->additionalBaseRates()->sync([$blocks['afternoon']->id]);
+
+        $this->delete(cp_route('resrv.rate.destroy', $blocks['afternoon']->id))->assertStatus(422);
+        $this->assertDatabaseHas('resrv_rates', ['id' => $blocks['afternoon']->id, 'deleted_at' => null]);
+    }
+
+    public function test_can_delete_a_rate_once_the_rate_drawing_from_it_is_deleted()
+    {
+        $this->withExceptionHandling();
+        $this->makeStatamicItemWithResrvAvailabilityField();
+        $blocks = $this->timeBlocks();
+
+        $cruise = Rate::factory()->shared()->create(['collection' => 'pages', 'slug' => 'full-day', 'base_rate_id' => $blocks['morning']->id]);
+        $cruise->additionalBaseRates()->sync([$blocks['afternoon']->id]);
+
+        // Deleting the shared rate soft deletes it, which keeps its pivot rows.
+        $this->delete(cp_route('resrv.rate.destroy', $cruise->id))->assertOk();
+        $this->delete(cp_route('resrv.rate.destroy', $blocks['afternoon']->id))->assertOk();
+        $this->assertSoftDeleted('resrv_rates', ['id' => $blocks['afternoon']->id]);
+    }
+
     public function test_rejects_self_referencing_base_rate()
     {
         $this->withExceptionHandling();

@@ -211,8 +211,33 @@ class ExtraCondition extends Model
             'extra_not_selected' => $this->checkNotInSelectedExtras($condition, $data),
             'extra_in_category_selected' => $this->checkExtraInCategorySelected($condition, $data),
             'no_extra_in_category_selected' => $this->checkNoExtraInCategorySelected($condition, $data),
+            'rate' => $this->checkRate($condition, $data),
             default => false
         };
+    }
+
+    /**
+     * Whether this extra's rate conditions keep it from $rateId: a "show" condition whose rates don't
+     * include it, or a "hide" one whose rates do. Pricing and validation refuse the extra on such a
+     * rate, so the other condition types, which hang on the visitor's selection, are not read here.
+     */
+    public function hidesForRate(int|string|null $rateId): bool
+    {
+        return collect($this->conditions)->contains(function ($condition) use ($rateId) {
+            $condition = (object) $condition;
+
+            if (($condition->type ?? null) !== 'rate') {
+                return false;
+            }
+
+            $applies = $this->checkRate($condition, ['rate_id' => $rateId]);
+
+            return match ($condition->operation ?? null) {
+                Operation::SHOW->value => ! $applies,
+                Operation::HIDDEN->value => $applies,
+                default => false,
+            };
+        });
     }
 
     private function handleApplied(int $extraId, object $condition, Collection $required, Collection $hide): void
@@ -278,7 +303,26 @@ class ExtraCondition extends Model
                     return 'Extra required because no extra in category with ID '.$condition->value.' is selected';
                 }
                 break;
+            case 'rate':
+                if ($this->checkRate($condition, $data)) {
+                    return 'Extra required because the rate with ID '.($data['rate_id'] ?? '').' is selected';
+                }
+                break;
         }
+    }
+
+    /** Whether the stay's rate is one of the condition's rates. */
+    protected function checkRate($condition, $data): bool
+    {
+        $rateId = $data['rate_id'] ?? null;
+
+        if (! is_numeric($rateId)) {
+            return false;
+        }
+
+        return collect(Arr::wrap($condition->value ?? []))
+            ->map(fn ($id) => (int) $id)
+            ->contains((int) $rateId);
     }
 
     protected function checkTime($condition, $date)

@@ -31,6 +31,7 @@ use Reach\StatamicResrv\Support\AddonQuote;
 use Reach\StatamicResrv\Support\CheckoutFormResolver;
 use Statamic\Contracts\Entries\Entry as EntryContract;
 use Statamic\Facades\Entry;
+use Statamic\Facades\Site;
 
 class Reservation extends Model
 {
@@ -51,6 +52,7 @@ class Reservation extends Model
         'date_end',
         'quantity',
         'rate_id',
+        'site',
         'cancellation_policy',
         'free_cancellation_period',
         'price',
@@ -191,16 +193,35 @@ class Reservation extends Model
         return $data;
     }
 
-    public function getRateLabel(): string
+    /**
+     * The rate's title on $site: the visitor's on the frontend. Without one, the site the reservation
+     * was booked on, as emails and the CP show it, or the default site's for a reservation without.
+     */
+    public function getRateLabel(?string $site = null): string
     {
+        $site ??= $this->site ?? Site::default()->handle();
+
         if ($this->isParent()) {
             return $this->childs
-                ->map(fn ($child) => $child->getRateLabel())
+                ->map(fn ($child) => $child->getRateLabel($site))
                 ->unique()
                 ->implode(', ');
         }
 
-        return $this->rate?->title ?? 'Default';
+        return $this->rate?->titleFor($site) ?? 'Default';
+    }
+
+    /**
+     * The entry the rate is linked to (Rate::linkedEntry()), on the same site as getRateLabel(). Null
+     * for a cart, whose stays each have their own rate: ask each stay in childs.
+     */
+    public function getRateEntry(?string $site = null): ?EntryContract
+    {
+        if ($this->isParent()) {
+            return null;
+        }
+
+        return $this->rate?->linkedEntry($site ?? $this->site ?? Site::default()->handle());
     }
 
     /**
@@ -1016,6 +1037,12 @@ class Reservation extends Model
                 continue;
             }
 
+            // A rate condition changed since step 1 hides the extra on every stay: the pivot doesn't
+            // say which stays it was charged for, so keep the line step 1 validated.
+            if ($quote->staysOffering($extra) === []) {
+                continue;
+            }
+
             $this->extras()->updateExistingPivot($extra->id, [
                 'price' => $quote->unitPrice($extra)->format(),
                 'total' => $quote->lineTotal($extra, (int) $extra->pivot->quantity)->format(),
@@ -1105,6 +1132,7 @@ class Reservation extends Model
             AddonBlocker::ExtraQuantityBelowOne => __('validation.min.numeric', ['attribute' => 'quantity', 'min' => 1]),
             AddonBlocker::ExtraNotMultiple, AddonBlocker::ExtraOverMaximum => $blocker['extra']->quantityError((int) $blocker['row']['quantity']),
             AddonBlocker::ExtraCustomPriceMissing => __('The extra ":name" is not available for this reservation.', ['name' => $blocker['extra']->name]),
+            AddonBlocker::ExtraHiddenForRate => __('The extra ":name" is not available for this rate.', ['name' => $blocker['extra']->name]),
             AddonBlocker::OptionUnavailable => __('The selected option is not valid.'),
             AddonBlocker::OptionValueUnavailable => __('The selected option value is not valid.'),
         };

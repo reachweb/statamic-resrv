@@ -60,6 +60,9 @@ class Availability extends Model implements AvailabilityContract
     /** @var array<string, Collection> */
     private array $publishedRatesCache = [];
 
+    /** @var array<int, ?string> rate id => the id of its linked entry on the current site */
+    private array $linkedEntryIds = [];
+
     protected static function newFactory()
     {
         return AvailabilityFactory::new();
@@ -106,6 +109,65 @@ class Availability extends Model implements AvailabilityContract
         $this->initiateAvailability($data);
 
         return $this->getAvailabilityCollection($entries)->resolve();
+    }
+
+    /**
+     * One rate across several entries, such as a cruise across the boats that could sail it: the
+     * status of each entry for the search, in the order given, with its price where it has one.
+     *
+     * - available: bookable now.
+     * - booked: priced for every day, but out of stock (or the rate's cap is reached).
+     * - not_offered: no price for every day under the rate: the rate doesn't apply to the entry,
+     *   its restrictions rule the dates out, the entry is disabled, or no price was set.
+     *
+     * @param  array{date_start: string, date_end: string, quantity?: int, rate_id: int|string}  $data
+     * @param  list<string>  $entryIds  Default-site entry ids.
+     * @return array<string, array{status: string, price: ?string, original_price: ?string, payment: ?string}>
+     *
+     * @throws AvailabilityException When the dates or quantity are invalid.
+     */
+    public function getRateAvailabilityForEntries(array $data, array $entryIds): array
+    {
+        $available = $this->getAvailable($data, $entryIds, RateSorting::Order)['data'];
+        $rate = $this->getRate();
+
+        return collect($entryIds)->mapWithKeys(function (string $entryId) use ($available, $rate, $data) {
+            if ($row = $available->get($entryId)?->first()) {
+                return [$entryId => [
+                    'status' => 'available',
+                    'price' => $row['price'],
+                    'original_price' => $row['original_price'],
+                    'payment' => $row['payment'],
+                ]];
+            }
+
+            $pricing = $rate && $this->rateIsOfferedOn($rate, $entryId) ? $this->getPricing($data, $entryId) : false;
+
+            return [$entryId => [
+                'status' => $pricing ? 'booked' : 'not_offered',
+                'price' => $pricing['price'] ?? null,
+                'original_price' => $pricing['original_price'] ?? null,
+                'payment' => $pricing['payment'] ?? null,
+            ]];
+        })->all();
+    }
+
+    /**
+     * Whether the initiated search could book $rate on the entry if it had stock: everything
+     * ratePassesRestrictions() checks but the rate's cap, plus a priced row for every day.
+     */
+    protected function rateIsOfferedOn(Rate $rate, string $entryId): bool
+    {
+        $resrvEntry = Entry::query()->itemId($entryId)->first();
+
+        return $resrvEntry
+            && ! $resrvEntry->isDisabled()
+            && $rate->published
+            && $rate->appliesToEntry($entryId)
+            && $rate->isAvailableForDates($this->date_start, $this->date_end)
+            && $rate->meetsStayRestrictions($this->duration)
+            && $rate->meetsBookingLeadTime($this->date_start)
+            && AvailabilityRepository::itemPricedNightCount($this->date_start, $this->date_end, $entryId, (int) $rate->id) >= $this->duration;
     }
 
     public function getAvailabilityForEntry($data, $statamic_id, bool $expireReservations = true, RateSorting $rateSorting = RateSorting::Order)
@@ -306,7 +368,7 @@ class Availability extends Model implements AvailabilityContract
                 ->whereIn('base_rate_id', $baseRateIds)
                 ->where('availability_type', 'shared')
                 ->where('published', true)
-                ->with('entries')
+                ->with(['entries', 'additionalBaseRates'])
                 ->get();
 
             $sharedRates->each(fn ($rate) => $ratesMap->put($rate->id, $rate));
@@ -341,6 +403,9 @@ class Availability extends Model implements AvailabilityContract
             ->groupBy('statamic_id')
             ->map(function ($items) use ($ratesMap, $sharedByBase, $selectedSharedRate, $exhaustedByRate, $prefetchedPricing) {
                 $processed = collect();
+                // The base rates this entry has free for the whole stay: a shared rate that draws
+                // from several base rates is listed only when every one of them is here.
+                $freeRateIds = $items->pluck('rate_id')->map(fn ($id) => (int) $id)->flip();
 
                 foreach ($items as $item) {
                     if ($selectedSharedRate) {
@@ -368,6 +433,9 @@ class Availability extends Model implements AvailabilityContract
                             continue;
                         }
                         if (! $sharedRate->appliesToEntry($item->statamic_id)) {
+                            continue;
+                        }
+                        if (! collect($sharedRate->additionalBaseRateIds())->every(fn (int $id) => $freeRateIds->has($id))) {
                             continue;
                         }
                         if ($populated = $this->populateAvailability($item, rateId: $sharedRate->id, rate: $sharedRate, prefetchedPricing: $prefetchedPricing)) {
@@ -489,6 +557,11 @@ class Availability extends Model implements AvailabilityContract
                 continue;
             }
 
+            // A rate that draws from several base rates needs each of them free for the stay.
+            if (! collect($rate->additionalBaseRateIds())->every(fn (int $id) => $directResults->has($id))) {
+                continue;
+            }
+
             if (! $this->ratePassesRestrictions($rate)) {
                 continue;
             }
@@ -597,14 +670,29 @@ class Availability extends Model implements AvailabilityContract
             return null;
         }
 
+        $rate ??= $effectiveRateId ? $this->getRate((int) $effectiveRateId) : null;
+
         return collect([
             'price' => $prices['reservationPrice']->format(),
             'original_price' => $prices['originalPrice']?->format(),
             'payment' => $this->calculatePayment($prices['reservationPrice'])->format(),
             'rate_id' => $effectiveRateId,
-            'rateLabel' => $rate?->title,
+            'rateLabel' => $rate?->titleFor(),
             'cancellation_policy' => $this->resolveCancellationPolicyData($rate, $effectiveRateId),
+            'linked_entry_id' => $this->linkedEntryId($rate),
         ]);
+    }
+
+    /** The id of the entry $rate is linked to, on the current site (Rate::linkedEntry()). */
+    protected function linkedEntryId(?Rate $rate): ?string
+    {
+        if (! $rate?->linked_entry_id) {
+            return null;
+        }
+
+        return array_key_exists($rate->id, $this->linkedEntryIds)
+            ? $this->linkedEntryIds[$rate->id]
+            : $this->linkedEntryIds[$rate->id] = $rate->linkedEntry()?->id();
     }
 
     /**
@@ -776,16 +864,81 @@ class Availability extends Model implements AvailabilityContract
 
     public function getAvailabilityCalendar(string $id, ?string $rateId): array
     {
+        return $this->calendarRows($id, $rateId)
+            ->groupBy(fn ($item) => Carbon::parse($item->date)->format('Y-m-d'))
+            ->map(fn ($item) => $item->sortBy(fn ($row) => (int) $row->price->raw())->firstWhere('available', '>', 0))
+            // Drop dates whose every row is sold out (firstWhere returns null) so the calendar
+            // contract is "date => cheapest available row", never a null mixed in with arrays.
+            ->filter()
+            ->toArray();
+    }
+
+    /**
+     * The calendar of one rate across several entries, such as a cruise across the boats that
+     * sail it. A day is available when any entry can take the rate, at the lowest price among
+     * those entries; `available` counts the units free across them, up to what the rate's Max
+     * available, which counts every entry, still admits that day. A day the rate is offered
+     * on but every entry is taken is booked. Days no entry offers the rate on, with no price,
+     * outside its dates or its booking lead time, are left out, like unavailable days on the
+     * calendar of one entry.
+     *
+     * @param  list<string>  $entryIds  Default-site entry ids.
+     * @return array<string, array{date: string, status: 'available'|'booked', price: ?string, available: int, statamic_id: ?string, rate_id: int}>
+     */
+    public function getAvailabilityCalendarForEntries(array $entryIds, int|string $rateId): array
+    {
+        $disabled = array_flip($this->getDisabledIds());
+
+        $days = collect($entryIds)
+            ->reject(fn (string $id) => isset($disabled[$id]))
+            ->flatMap(fn (string $id) => $this->calendarRows($id, (string) $rateId))
+            ->groupBy(fn ($row) => Carbon::parse($row->date)->format('Y-m-d'));
+
+        if ($days->isEmpty()) {
+            return [];
+        }
+
+        $dates = $days->keys()->sort();
+        $capLeft = app(AvailabilityRepositoryClass::class)->remainingMaxAvailablePerDay(
+            (int) $rateId,
+            $dates->first(),
+            Carbon::parse($dates->last())->addDay()->toDateString(),
+        );
+
+        return $days
+            ->map(function (Collection $rows, string $date) use ($rateId, $capLeft) {
+                $free = $rows->where('available', '>', 0);
+                $cheapest = $free->sortBy(fn ($row) => (int) $row->price->raw())->first();
+
+                return [
+                    'date' => $date,
+                    'status' => $cheapest ? 'available' : 'booked',
+                    'price' => $cheapest?->price->format(),
+                    'available' => min((int) $free->sum('available'), $capLeft[$date] ?? PHP_INT_MAX),
+                    'statamic_id' => $cheapest?->statamic_id,
+                    'rate_id' => (int) $rateId,
+                ];
+            })
+            ->sortKeys()
+            ->toArray();
+    }
+
+    /**
+     * Every row the calendar of $id shows from today on: with a rate, the rows the rate is offered
+     * on, priced for it, and with their available lowered to what the rate can still take.
+     */
+    protected function calendarRows(string $id, ?string $rateId): Collection
+    {
         $rate = $rateId ? Rate::find((int) $rateId) : null;
 
         if ($rateId && ! $rate) {
-            return [];
+            return collect();
         }
 
         if ($rate) {
             $rate->loadMissing('entries');
             if (! $rate->published || ! $rate->appliesToEntry($id)) {
-                return [];
+                return collect();
             }
         }
 
@@ -800,6 +953,8 @@ class Availability extends Model implements AvailabilityContract
             ->get(['statamic_id', 'date', 'available', 'price', 'rate_id']);
 
         if ($rate && $resolvedRateId) {
+            $results = $this->limitToAdditionalBases($results, $rate);
+
             $rewriteRateId = $resolvedRateId !== $rate->id;
 
             if ($rewriteRateId || $rate->isRelative()) {
@@ -834,7 +989,12 @@ class Availability extends Model implements AvailabilityContract
                 [$rangeStart, $rangeEnd] = $this->exhaustedDateWindow($results);
                 $exhaustedDates = app(AvailabilityRepositoryClass::class)->getExhaustedDatesForRate($rate, 1, $rangeStart, $rangeEnd);
                 if ($exhaustedDates->isNotEmpty()) {
-                    $results = $results->reject(fn ($item) => $exhaustedDates->contains($item->date));
+                    // The rate's cap is reached: offered, but taken.
+                    $results->each(function ($item) use ($exhaustedDates) {
+                        if ($exhaustedDates->contains(Carbon::parse($item->date)->toDateString())) {
+                            $item->available = 0;
+                        }
+                    });
                 }
             }
         }
@@ -843,13 +1003,7 @@ class Availability extends Model implements AvailabilityContract
             $results = $this->expandCalendarWithPublishedRates($results, $id);
         }
 
-        return $results
-            ->groupBy(fn ($item) => Carbon::parse($item->date)->format('Y-m-d'))
-            ->map(fn ($item) => $item->sortBy(fn ($row) => (int) $row->price->raw())->firstWhere('available', '>', 0))
-            // Drop dates whose every row is sold out (firstWhere returns null) so the calendar
-            // contract is "date => cheapest available row", never a null mixed in with arrays.
-            ->filter()
-            ->toArray();
+        return $results;
     }
 
     protected function expandCalendarWithPublishedRates(Collection $baseResults, string $entryId): Collection
@@ -897,6 +1051,11 @@ class Availability extends Model implements AvailabilityContract
 
             if ($rate?->date_end && Carbon::parse($dateStart)->gt($rate->date_end)) {
                 return [];
+            }
+
+            if ($rate) {
+                $results = $this->limitToAdditionalBases($results, $rate)
+                    ->filter(fn ($item) => $item->available >= $quantity);
             }
 
             if ($rate) {
@@ -1058,6 +1217,11 @@ class Availability extends Model implements AvailabilityContract
                 return $clone;
             });
 
+            if ($rate->additionalBaseRateIds() !== []) {
+                $rateRows = $this->limitToAdditionalBases($rateRows, $rate, $baseGrouped)
+                    ->filter(fn ($row) => $row->available >= max($quantity, 1));
+            }
+
             $rateRows = $this->applySharedIndependentOverrides(
                 $rateRows,
                 $rate,
@@ -1082,6 +1246,48 @@ class Availability extends Model implements AvailabilityContract
         }
 
         return $expanded;
+    }
+
+    /**
+     * Lowers each row's available to the fewest units any additional base rate of $rate has
+     * left on the same entry and day (0 where a base has no row), so a rate that draws from
+     * several base rates (time blocks) shows what all of them can still take. $rowsByRate holds
+     * rows already loaded, grouped by rate id; without it they are queried.
+     */
+    protected function limitToAdditionalBases(Collection $rows, Rate $rate, ?Collection $rowsByRate = null): Collection
+    {
+        $additional = $rate->additionalBaseRateIds();
+
+        if ($additional === [] || $rows->isEmpty()) {
+            return $rows;
+        }
+
+        $key = fn ($row) => $row->statamic_id.'|'.Carbon::parse($row->date)->toDateString();
+
+        if (! $rowsByRate) {
+            $dates = $rows->map(fn ($row) => Carbon::parse($row->date)->toDateString());
+
+            $rowsByRate = static::whereIn('rate_id', $additional)
+                ->whereIn('statamic_id', $rows->pluck('statamic_id')->unique()->values()->all())
+                ->where('date', '>=', $dates->min())
+                ->where('date', '<', Carbon::parse($dates->max())->addDay()->toDateString())
+                ->get(['statamic_id', 'date', 'available', 'rate_id'])
+                ->groupBy('rate_id');
+        }
+
+        $baseRows = collect($additional)->map(fn (int $id) => collect($rowsByRate->get($id, []))->keyBy($key));
+
+        return $rows->map(function ($row) use ($baseRows, $key) {
+            $available = $row->available;
+
+            foreach ($baseRows as $rowsOfBase) {
+                $available = min($available, $rowsOfBase->get($key($row))?->available ?? 0);
+            }
+
+            $row->available = $available;
+
+            return $row;
+        });
     }
 
     protected function loadRateOverrides(Rate $rate, string $statamicId, ?string $dateStart = null, ?string $dateEnd = null): Collection

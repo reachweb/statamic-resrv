@@ -17,6 +17,13 @@ trait HandlesExtrasQueries
      */
     protected function loadConditionsAsCollection(Collection $extras): void
     {
+        // AddonQuote::extras() already loads them.
+        $extras = $extras->reject(fn ($extra) => $extra->relationLoaded('conditions'));
+
+        if ($extras->isEmpty()) {
+            return;
+        }
+
         $conditionsByExtra = ExtraCondition::whereIn('extra_id', $extras->pluck('id'))
             ->get()
             ->groupBy('extra_id');
@@ -37,7 +44,8 @@ trait HandlesExtrasQueries
             } elseif (! isset($this->reservation) && ($selections = $this->getMultiSelectionsFromSession())) {
                 $this->extraConditions = $this->evaluateConditionsForSelections($extras, $selections);
             } else {
-                $data = isset($this->reservation) ? $this->reservation : $this->data;
+                // The search with the rate it will book, which a rate condition reads.
+                $data = isset($this->reservation) ? $this->reservation : $this->searchDataForPricing();
                 $this->extraConditions = app(ExtraCondition::class)->calculateConditionArrays($extras, $this->enabledExtras, $data);
             }
 
