@@ -140,10 +140,16 @@ class Checkout extends Component
         if ($this->enableExtrasStep === false && ! $this->reservationError) {
             $session = app(BookingSession::class);
 
-            $this->enabledExtras->extras = collect($session->extras($this->reservation->item_id));
+            $extras = $session->extras($this->reservation->item_id);
+            $this->enabledExtras->extras = collect($extras);
             $this->enabledOptions->options = collect($session->options($this->reservation->item_id));
 
             $this->repriceEnabledAddons();
+
+            // Save the selection without the extras the reservation's rate hides, or they come back.
+            if ($this->enabledExtras->extras->count() !== count($extras)) {
+                $session->putExtras($this->reservation->item_id, $this->enabledExtras->extras);
+            }
         } else {
             $this->enabledExtras->extras = collect();
             $this->enabledOptions->options = collect();
@@ -156,9 +162,11 @@ class Checkout extends Component
      * page it was made on, which need not be the booking: a rate card booked from the
      * all-rates listing, a customised results view without the resolved rate, a cart changed
      * since. Trusting those amounts makes validateTotal() throw ReservationDriftException on
-     * mount with no way for the customer to recover. A selection the entry can't book is left
-     * as it is, so that validation reports it rather than the selection silently un-booking
-     * itself.
+     * mount with no way for the customer to recover. An extra the reservation's rate hides is
+     * dropped: the selection was made on another rate's page, and the checkout doesn't list it.
+     * Any other selection the entry can't book is left as it is, so that validation reports it
+     * rather than the selection silently un-booking itself. A submitted selection is validated
+     * before this runs, so a hidden extra asked for is still refused.
      */
     protected function repriceEnabledAddons(): void
     {
@@ -166,8 +174,8 @@ class Checkout extends Component
             return;
         }
 
-        $addons = AddonQuote::forReservation($this->reservation)
-            ->price($this->enabledExtras->extras, $this->enabledOptions->options);
+        $quote = AddonQuote::forReservation($this->reservation);
+        $addons = $quote->price($quote->withoutHiddenExtras($this->enabledExtras->extras), $this->enabledOptions->options);
 
         $this->enabledExtras->extras = $addons['extras'];
         $this->enabledOptions->options = $addons['options'];

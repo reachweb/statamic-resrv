@@ -363,10 +363,24 @@ class Extras extends Component
         return new AddonQuote($this->entryId, $this->getMultiSelectionsFromSession() ?? [$this->searchDataForPricing()]);
     }
 
-    /** Price the selection for the current context. A row the entry can't book keeps its price: the checkout rejects it. */
+    /**
+     * Price the selection for the current context, which may have changed the rate under it. An
+     * extra this rate hides isn't listed, so it's dropped: dehydrate() then saves the selection
+     * without it. Any other row the entry can't book keeps its price: the checkout rejects it.
+     */
     protected function repriceSelection(): void
     {
-        $this->enabledExtras->extras = $this->addonQuote()->price($this->enabledExtras->extras)['extras'];
+        $quote = $this->addonQuote();
+        $extras = $this->enabledExtras->extras;
+
+        // Without a rate every extra a rate condition shows counts as hidden. A search's rate can
+        // still be unresolved here, as from a customised results view that doesn't pass it: keep
+        // the selection until 'availability-results-updated' brings the rate.
+        if (collect($quote->stays)->every(fn (array $stay) => is_numeric($stay['rate_id']))) {
+            $extras = $quote->withoutHiddenExtras($extras);
+        }
+
+        $this->enabledExtras->extras = $quote->price($extras)['extras'];
     }
 
     /**
